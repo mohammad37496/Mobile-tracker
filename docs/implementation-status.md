@@ -1,6 +1,6 @@
 # Mobile Tracker implementation and validation status
 
-Last reviewed: 2026-11-29. Integration worktree: `D:\hirmand\my mobile tracker-mainline`, branch `feature/integrated-mobile-panel-20261129`, based on `49d3c84c12518a25334b957f4a72e7a5c8f6dc22`; latest pushed commit `5210ba4340a185c078c892672cbd2676a5e188e2`. PR #10 remains Draft. GitHub Backend and Web checks passed; hosted SDK repository does not publish API 37, so the Android CI job now uses API 36 as a compatibility target while local validation retains the configured API 37 target. The CI override has also passed locally; GitHub rerun is pending. The original `D:\hirmand\my mobile tracker` checkout and patch backup remain preserved.
+Last reviewed: 2026-11-29. Integration worktree: `D:\hirmand\my mobile tracker-mainline`, branch `feature/integrated-mobile-panel-20261129`, based on `49d3c84c12518a25334b957f4a72e7a5c8f6dc22`; latest pushed commit `e94e2e79e5192e8fe7d73a59cc340a8202f549a5`. PR #10 remains Draft pending final review/merge. GitHub Backend, Web and Android checks all passed on this SHA. Hosted SDK repository does not publish API 37, so Android CI uses API 36 as a compatibility target while local validation retains the configured API 37 target. The original `D:\hirmand\my mobile tracker` checkout and patch backup remain preserved.
 
 ## Approved product boundary
 
@@ -77,7 +77,7 @@ The raw REA run is preserved read-only in the separate `D:\hirmand\DeviceControl
 
 ## Git and file preservation
 
-The isolated integration worktree is on `feature/integrated-mobile-panel-20261129`, based on GitHub `main` SHA `49d3c84c12518a25334b957f4a72e7a5c8f6dc22`; latest pushed commit is `5210ba4340a185c078c892672cbd2676a5e188e2`, with the CI API-36 compatibility fallback pending commit. PR #10 is open as Draft. The original checkout, all 27 original untracked items and `D:\hirmand\mobile-tracker-local-changes-20261129.patch` remain preserved. No reset, clean, force-push or file cleanup was performed.
+The isolated integration worktree is on `feature/integrated-mobile-panel-20261129`, based on GitHub `main` SHA `49d3c84c12518a25334b957f4a72e7a5c8f6dc22`; latest pushed commit is `e94e2e79e5192e8fe7d73a59cc340a8202f549a5`. PR #10 is open as Draft with all three CI checks green. The original checkout, all 27 original untracked items and `D:\hirmand\mobile-tracker-local-changes-20261129.patch` remain preserved. No reset, clean, force-push or file cleanup was performed.
 
 ## Remaining external blockers
 
@@ -91,4 +91,4 @@ The isolated integration worktree is on `feature/integrated-mobile-panel-2026112
 
 ## Safety status
 
-No secret values, passwords, database URL or signing material were read or printed. No reference APK execution, device installation, production mutation, migration, deploy, public DB exposure, merge or user-file cleanup occurred in this validation pass. The local Android workflow SDK fix is uncommitted in the isolated integration worktree. Production deployment, physical-device E2E, Docker image build, legacy inventory purge and Release signing remain externally blocked rather than claimed complete.
+No secret values, passwords, database URL or signing material were read or printed. No reference APK execution, device installation, production mutation, migration, deploy, public DB exposure, merge or user-file cleanup occurred in this validation pass. Reviewed changes were committed and pushed only from the isolated integration worktree. Production deployment, physical-device E2E, Docker image build, legacy inventory purge and Release signing remain externally blocked rather than claimed complete.
