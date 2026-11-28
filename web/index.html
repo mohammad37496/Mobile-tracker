@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101d35">
+  <meta name="mobiletracker-api" content="/v1">
+  <meta name="description" content="پنل سازمانی مدیریت شفاف سلامت و فراداده اعلان دستگاه‌های سازمان">
+  <title>Mobile Tracker | مدیریت دستگاه‌های سازمان</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main id="login-view" class="login-shell" hidden>
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="brand-mark" aria-hidden="true">M</div>
+      <p class="eyebrow">سامانه سازمانی مدیریت دستگاه‌ها</p>
+      <h1 id="login-title">ورود به Mobile Tracker</h1>
+      <p class="muted">برای مشاهده دستگاه‌های ثبت‌شده سازمان، با حساب مجاز خود وارد شوید.</p>
+      <form id="login-form" class="login-form">
+        <label for="username">نام کاربری</label>
+        <input id="username" name="username" autocomplete="username" required maxlength="80">
+        <label for="password">رمز عبور</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required maxlength="256">
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button id="login-submit" class="button primary" type="submit">ورود امن</button>
+      </form>
+      <p class="login-foot">اتصال رمزگذاری‌شده · دسترسی مبتنی بر نقش</p>
+    </section>
+  </main>
+
+  <div id="dashboard-view" class="app-shell" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="#overview"><span class="brand-mark">M</span><span><strong>Mobile Tracker</strong><small>مدیریت دستگاه‌های سازمانی</small></span></a>
+      <nav class="nav-list" aria-label="ناوبری اصلی">
+        <a class="nav-item active" href="#overview">نمای کلی</a>
+        <a class="nav-item" href="#devices">دستگاه‌های من</a>
+        <a class="nav-item" href="#alerts">هشدارها</a>
+        <a class="nav-item" href="#history">تاریخچه باتری</a>
+        <a class="nav-item" href="#security-events">رویدادهای امنیتی</a>
+        <a class="nav-item" href="#organization-members" data-owner-only hidden>اعضای سازمان</a>
+        <a class="nav-item" href="#notifications">نوتیفیکیشن</a>
+      </nav>
+      <div class="sidebar-status"><span class="status-dot"></span><span><strong>حساب خصوصی</strong><small>داده‌ها از سرور دریافت می‌شوند</small></span></div>
+    </aside>
+
+    <main id="overview" class="main-content">
+      <header class="topbar">
+        <div><p class="eyebrow">داشبورد سازمانی</p><h1>وضعیت دستگاه‌های سازمان</h1></div>
+        <div class="top-actions"><span id="refresh-time" class="muted">در انتظار دریافت اطلاعات</span><span id="role-label" class="role-label" hidden></span><button id="refresh-button" class="button secondary" type="button">به‌روزرسانی</button><button id="logout-button" class="button quiet" type="button">خروج</button></div>
+      </header>
+
+      <div id="offline-banner" class="offline-banner" role="status" aria-live="polite" hidden></div>
+
+      <section id="global-pause-panel" class="global-pause-panel" data-owner-only hidden aria-live="polite">
+        <div><strong>کنترل جمع‌آوری اطلاعات حساب</strong><small id="global-pause-status">در حال دریافت وضعیت مکث…</small></div>
+        <button id="global-pause-toggle" class="button secondary" type="button" disabled>در حال بررسی…</button>
+      </section>
+
+      <section id="alerts" class="alert-panel" aria-live="polite">
+        <div class="section-title"><div><p class="eyebrow">نیازمند توجه</p><h2>هشدارهای دستگاه‌ها</h2></div><span id="alert-count" class="count-pill">۰</span></div>
+        <div id="alert-list" class="alert-list"><p class="empty">در حال بررسی وضعیت دستگاه‌ها…</p></div>
+      </section>
+
+      <section class="stats-grid" aria-label="خلاصه وضعیت">
+        <article class="stat-card"><span>همه دستگاه‌ها</span><strong id="stat-total">—</strong><small>ثبت‌شده در حساب سازمان</small></article>
+        <article class="stat-card"><span>آنلاین</span><strong id="stat-online">—</strong><small>ارتباط در ۴۵ دقیقه اخیر</small></article>
+        <article class="stat-card"><span>میانگین شارژ</span><strong id="stat-battery">—</strong><small>بر اساس آخرین گزارش</small></article>
+      </section>
+
+      <section id="devices" class="panel">
+        <div class="section-title"><div><p class="eyebrow">مدیریت اتصال‌ها</p><h2>دستگاه‌های من</h2></div><button id="enroll-button" class="button primary" data-owner-only type="button">اتصال گوشی جدید</button></div>
+        <div class="device-filters"><label for="device-search">جست‌وجوی دستگاه</label><input id="device-search" type="search" maxlength="80" placeholder="نام، سازنده یا مدل گوشی"><label for="device-status-filter">وضعیت</label><select id="device-status-filter"><option value="all">همه دستگاه‌ها</option><option value="active">فعال</option><option value="revoked">لغوشده</option></select></div>
+        <div class="device-layout"><div id="device-list" class="device-list"><p class="empty">در حال دریافت دستگاه‌ها…</p></div><section id="device-detail" class="device-detail" aria-live="polite"><p class="empty">برای مشاهده وضعیت، یک گوشی را انتخاب کنید.</p></section></div>
+        <section id="capability-summary" class="capability-summary" aria-live="polite"><p class="empty">وضعیت قابلیت‌ها پس از انتخاب دستگاه نمایش داده می‌شود.</p></section>
+      </section>
+
+      <section id="history" class="panel history-panel">
+        <div class="section-title"><div><p class="eyebrow">روند مصرف</p><h2>تاریخچه شارژ باتری</h2></div><span id="history-device" class="muted">دستگاهی انتخاب نشده</span></div>
+        <div id="battery-history" class="history-list"><p class="empty">ابتدا یک دستگاه انتخاب کنید.</p></div>
+      </section>
+      <section id="security-events" class="panel security-events-panel" aria-live="polite">
+        <div class="section-title"><div><p class="eyebrow">شفافیت و پاسخ‌گویی</p><h2>رویدادهای امنیتی حساب</h2></div><span class="muted">حداکثر ۹۰ روز · صفحه‌بندی امن</span></div>
+        <div class="security-event-filters">
+          <label for="security-event-device">دستگاه</label><select id="security-event-device"><option value="">همه دستگاه‌ها</option></select>
+          <label for="security-event-from">از تاریخ</label><input id="security-event-from" type="date">
+          <label for="security-event-to">تا تاریخ</label><input id="security-event-to" type="date">
+          <button id="security-event-filter" class="button secondary" type="button">اعمال فیلتر</button>
+        </div>
+        <p class="security-event-note">این فهرست رویدادهای حساب و دستگاه را نشان می‌دهد؛ متن پیام، رمز عبور، محتوای خصوصی یا داده خام فراداده نمایش داده نمی‌شود.</p>
+        <div id="security-event-list" class="security-event-list"><p class="empty">در حال دریافت رویدادهای امنیتی…</p></div>
+        <button id="load-more-security-events" class="button secondary" type="button" hidden>نمایش رویدادهای بیشتر</button>
+      </section>
+      <section id="organization-members" class="panel organization-members-panel" data-owner-only hidden aria-live="polite">
+        <div class="section-title"><div><p class="eyebrow">مدیریت دسترسی سازمان</p><h2>اعضای سازمان</h2></div><span class="muted">فقط مالک می‌تواند اعضا را مدیریت کند</span></div>
+        <p class="members-note">برای هر عضو، نقش مدیر یا مشاهده‌گر و رمز ورود جداگانه تعیین کنید. رمز عبور یا هش آن در فهرست نمایش داده نمی‌شود.</p>
+        <form id="member-form" class="member-form" novalidate>
+          <div class="member-form-heading"><strong id="member-form-title">افزودن عضو یا تنظیم دسترسی</strong><button id="member-form-reset" class="button quiet" type="button">پاک‌کردن فرم</button></div>
+          <label for="member-username">نام کاربری</label><input id="member-username" name="username" type="text" minlength="3" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._-]{2,31}" autocomplete="off" required>
+          <label for="member-role">نقش</label><select id="member-role" name="role" required><option value="admin">مدیر</option><option value="reader">مشاهده‌گر</option></select>
+          <label for="member-password">رمز عبور</label><input id="member-password" name="password" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required>
+          <small id="member-password-hint">برای ایجاد عضو، رمز عبور ۱۲ تا ۱۰۲۴ نویسه‌ای الزامی است.</small>
+          <p id="member-form-error" class="form-error" role="alert" hidden></p>
+          <button id="member-save" class="button primary" type="submit">ذخیره عضو</button>
+        </form>
+        <div class="members-list-heading"><strong>فهرست اعضا</strong><button id="retry-members" class="button quiet" type="button" hidden>تلاش دوباره</button></div>
+        <div id="organization-members-list" class="organization-members-list"><p class="empty">در حال دریافت اعضای سازمان…</p></div>
+      </section>
+      <section id="notifications" class="panel notification-panel">
+        <div class="section-title"><div><p class="eyebrow">فراداده اعلان‌های انتخابی</p><h2>نوتیفیکیشن</h2></div><span id="notification-device" class="muted">دستگاهی انتخاب نشده</span></div>
+        <p class="notification-disclosure">فقط نام برنامه، شناسه بسته، دسته‌بندی، زمان، شناسه هش‌شده و وضعیت اعلان ثبت می‌شود. عنوان، متن پیام، تصویر، اطلاعات اشخاص و رمزهای ورود جمع‌آوری یا نمایش داده نمی‌شوند. تاریخچه از زمان فعال‌سازی شروع و حداکثر ۳۰ روز نگهداری می‌شود.</p>
+        <div class="notification-stats">
+          <article><span>اعلان‌های ثبت‌شده</span><strong id="notification-count">—</strong></article>
+          <article><span>برنامه‌های مجاز</span><strong id="notification-app-count">—</strong></article>
+          <article><span>آخرین دریافت</span><strong id="notification-last-sync">—</strong></article>
+        </div>
+        <div class="notification-controls">
+          <div class="notification-grant-row"><div><strong>مجوز مالک</strong><small id="notification-grant-status">در حال دریافت وضعیت…</small></div><button id="notification-grant-toggle" class="button secondary" data-owner-only type="button" disabled>فعال‌سازی مجوز</button></div>
+          <div class="notification-allowlist"><label for="notification-packages">شناسه بسته برنامه‌های مجاز (هر خط یک شناسه)</label><textarea id="notification-packages" rows="3" maxlength="1800" placeholder="com.example.messaging&#10;com.example.mail"></textarea><small>برنامه‌ها فقط به‌صورت انتخاب صریح ثبت می‌شوند؛ فهرست برنامه‌های نصب‌شده از گوشی استخراج یا به سرور ارسال نمی‌شود. حداکثر ۲۰ برنامه.</small><button id="save-notification-packages" class="button secondary" data-owner-only type="button" disabled>ذخیره برنامه‌های مجاز</button></div>
+        </div>
+        <div class="notification-filters">
+          <label>جست‌وجو در نام یا شناسه برنامه<input id="notification-search" type="search" maxlength="80" placeholder="نام برنامه یا package name"></label>
+          <label>برنامه<select id="notification-package-filter"><option value="">همه برنامه‌ها</option></select></label>
+          <label>از تاریخ<input id="notification-from" type="date"></label>
+          <label>تا تاریخ<input id="notification-to" type="date"></label>
+          <button id="filter-notifications" class="button secondary" data-owner-only type="button" disabled>اعمال فیلتر</button>
+        </div>
+        <div class="notification-history-heading"><strong>تاریخچه اعلان‌ها</strong><button id="delete-notification-history" class="button danger" data-owner-only type="button" disabled>حذف تاریخچه</button></div>
+        <div id="notification-history" class="notification-history-list"><p class="empty">ابتدا یک دستگاه انتخاب کنید.</p></div>
+        <button id="load-more-notifications" class="button secondary" type="button" hidden>نمایش موارد بیشتر</button>
+      </section>
+      <footer>Mobile Tracker · مدیریت شفاف و رضایت‌محور دستگاه‌های سازمانی</footer>
+    </main>
+  </div>
+  <dialog id="enroll-dialog" class="dialog">
+    <form method="dialog" id="enroll-form">
+      <h2>اتصال گوشی جدید</h2>
+      <p>اپلیکیشن Mobile Tracker را روی دستگاه متعلق به سازمان نصب کنید. کاربر دستگاه باید اطلاعیه جاری را بپذیرد و با حساب مجاز وارد شود.</p>
+      <div class="dialog-actions"><button class="button secondary" value="cancel">متوجه شدم</button></div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

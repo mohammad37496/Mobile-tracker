@@ -1,0 +1,5 @@
+{
+  "app": "mobile-tracker",
+  "port": 3000,
+  "platform": "docker"
+}
