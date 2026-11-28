@@ -68,9 +68,7 @@ internal class DeviceApiClient(baseUrl: String) : DeviceSessionApi {
     fun heartbeat(accessToken: String, sequence: Long, batteryPercent: Int?, charging: Boolean?, deviceInfo: JSONObject? = null) =
         request("POST", "/devices/me/heartbeat", JSONObject()
             .put("requestId", UUID.randomUUID().toString()).put("sequence", sequence)
-            .put("observedAt", Instant.now().toString()).put("appHealth", "unknown")
-            // The current server schema requires this field; no network state is collected.
-            .put("networkTransport", "unknown")
+            .put("observedAt", Instant.now().toString())
             .apply {
                 if (batteryPercent != null) put("batteryPercent", batteryPercent)
                 if (charging != null) put("charging", charging)

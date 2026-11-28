@@ -30,16 +30,13 @@ test('JSON parser failures retain stable 400 and 413 client error contracts', as
   t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
   const url = `http://127.0.0.1:${server.address().port}/v1/auth/device/refresh`;
   const headers = { 'content-type': 'application/json' };
-
   const malformed = await fetch(url, { method: 'POST', headers, body: '{' });
   assert.equal(malformed.status, 400);
   assert.equal((await malformed.json()).error, 'invalid_json');
-
   const oversized = await fetch(url, { method: 'POST', headers, body: ' '.repeat(1024 * 1024 + 1) });
   assert.equal(oversized.status, 413);
   assert.equal((await oversized.json()).error, 'payload_too_large');
 });
-
 function ownerToken(secret, claims) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const header = encode({ alg: 'HS256', typ: 'JWT' });
@@ -57,7 +54,7 @@ test('serves dashboard support modules required by the browser', async (t) => {
   });
   t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
 
-  for (const path of ['/src/device-health-grant.mjs', '/src/device-metadata-history.mjs', '/src/dashboard-ui.mjs', '/src/dashboard-members.mjs']) {
+  for (const path of ['/src/device-health-grant.mjs', '/src/device-metadata-history.mjs', '/src/notification-history-state.mjs', '/src/dashboard-ui.mjs', '/src/dashboard-members.mjs']) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`);
     assert.equal(response.status, 200, `${path} should be available to the browser`);
     assert.match(response.headers.get('content-type') || '', /javascript/);
@@ -84,7 +81,9 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   await database.exec(await readFile(new URL('../db/migrations/0014_notification_metadata_lifecycle.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0015_device_privacy_notice_receipts.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0016_account_member_credentials.sql', import.meta.url), 'utf8'));
-  for(const version of ['0001_devicecontrol_schema.sql','0002_durable_data_requests.sql','0003_validate_relations_and_queue_state.sql','0004_account_deletion_lock.sql','0005_device_android_version.sql','0006_rate_limit_expiry_index.sql','0007_privacy_retention_indexes.sql','0008_device_health_retention.sql','0009_account_collection_pause.sql','0010_upload_pause_generation_and_file_expiry.sql','0011_device_snapshot_metadata.sql','0012_device_sync_controls.sql','0013_fcm_device_tokens.sql','0014_notification_metadata_lifecycle.sql','0015_device_privacy_notice_receipts.sql','0016_account_member_credentials.sql']){
+  await database.exec(await readFile(new URL('../db/migrations/0017_device_asset_codes.sql', import.meta.url), 'utf8'));
+  await database.exec(await readFile(new URL('../db/migrations/0018_notification_metadata_approval_policy.sql', import.meta.url), 'utf8'));
+  for(const version of ['0001_devicecontrol_schema.sql','0002_durable_data_requests.sql','0003_validate_relations_and_queue_state.sql','0004_account_deletion_lock.sql','0005_device_android_version.sql','0006_rate_limit_expiry_index.sql','0007_privacy_retention_indexes.sql','0008_device_health_retention.sql','0009_account_collection_pause.sql','0010_upload_pause_generation_and_file_expiry.sql','0011_device_snapshot_metadata.sql','0012_device_sync_controls.sql','0013_fcm_device_tokens.sql','0014_notification_metadata_lifecycle.sql','0015_device_privacy_notice_receipts.sql','0016_account_member_credentials.sql','0017_device_asset_codes.sql','0018_notification_metadata_approval_policy.sql']){
     await database.query('INSERT INTO devicecontrol.schema_migrations(version,checksum) VALUES($1,$2) ON CONFLICT(version) DO NOTHING',[version,'0'.repeat(64)]);
   }
   const accountId = randomUUID();
@@ -125,6 +124,9 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
       OWNER_USERNAME: 'owner-api-test', OWNER_USER_ID: 'owner-api-test',
       OWNER_ACCOUNT_ID: accountId, OWNER_PASSWORD_HASH: ownerPasswordHash,
       FCM_TOKEN_ENCRYPTION_KEY: pushEncryptionKey,
+      DEVICE_PRIVACY_CONTROLLER_NAME:'Integration Company',DEVICE_PRIVACY_CONTACT:'privacy@example.invalid',
+      DEVICE_DATA_PROCESSOR_NAME:'Integration Processor',DEVICE_DATA_REGION:'Test region',
+      DEVICE_BACKUP_RETENTION:'7 days',DEVICE_AUDIT_RETENTION:'30 days',
     },
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -135,19 +137,34 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   assert.ok(address && typeof address==='object' && Number.isInteger(address.port) && address.port>0, JSON.stringify(address));
   const base = 'http://127.0.0.1:' + address.port + '/v1';
   const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+  const noApprovedNotification = await fetch(base + '/devices/me/notification-metadata', {
+    method:'POST', headers:{authorization:'Bearer '+deviceCredentials.accessToken,'content-type':'application/json'},
+    body:JSON.stringify({events:[{}]}),
+  });
+  assert.equal(noApprovedNotification.status,403);
+  assert.deepEqual(await noApprovedNotification.json(),{error:'notification_app_not_approved'});
+
+  const assetCodeUpdate = await fetch(base + `/owner/devices/${pageDeviceIds[0]}/asset-code`, {
+    method:'PUT', headers, body:JSON.stringify({ assetCode:'mt-001' }),
+  });
+  assert.equal(assetCodeUpdate.status, 200);
+  assert.deepEqual(await assetCodeUpdate.json(), { assetCode:'MT-001' });
+  const duplicateAssetCode = await fetch(base + `/owner/devices/${pageDeviceIds[1]}/asset-code`, {
+    method:'PUT', headers, body:JSON.stringify({ assetCode:'MT-001' }),
+  });
+  assert.equal(duplicateAssetCode.status, 409);
+  const invalidAssetCode = await fetch(base + `/owner/devices/${pageDeviceIds[1]}/asset-code`, {
+    method:'PUT', headers, body:JSON.stringify({ assetCode:'employee name' }),
+  });
+  assert.equal(invalidAssetCode.status, 422);
+  const assetCodeList = await fetch(base + '/owner/devices?limit=100', { headers });
+  assert.equal((await assetCodeList.json()).items.find((item) => item.id === pageDeviceIds[0]).assetCode, 'MT-001');
 
   const session = await fetch(base + '/owner/session', { headers });
   assert.equal(session.status, 200);
   assert.equal(session.headers.get('x-ratelimit-limit'), '120');
   assert.equal(session.headers.get('x-ratelimit-remaining'), '119');
   assert.deepEqual(await session.json(), { role: 'owner' });
-  const adminToken = ownerToken(secret, {
-    sub: 'admin-api-test', account_id: accountId, role: 'admin',
-    iss: 'devicecontrol-test', aud: 'devicecontrol-api', iat: now, exp: now + 600,
-  });
-  const adminSession = await fetch(base + '/owner/session', { headers: { authorization: 'Bearer ' + adminToken } });
-  assert.equal(adminSession.status, 200);
-  assert.deepEqual(await adminSession.json(), { role: 'admin' });
   const provisionAdmin=await fetch(base+'/owner/members',{method:'POST',headers,body:JSON.stringify({username:'ops.admin',role:'admin',password:'admin-password-strong-2026'})});
   assert.equal(provisionAdmin.status,201);
   const provisionedAdmin=await provisionAdmin.json();
@@ -169,28 +186,38 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   assert.equal(memberLogin.status,200);
   assert.equal((await memberLogin.json()).role,'admin');
   const memberCookies=memberLogin.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+  const adminToken=decodeURIComponent(memberCookies.match(/(?:^|; )dc_session=([^;]+)/)[1]);
+  const adminAssetCode = await fetch(base + `/owner/devices/${pageDeviceIds[2]}/asset-code`, {
+    method:'PUT', headers:{authorization:'Bearer '+adminToken,'content-type':'application/json'},
+    body:JSON.stringify({assetCode:'MT-003'}),
+  });
+  assert.equal(adminAssetCode.status,403);
+  const adminSession = await fetch(base + '/owner/session', { headers: { authorization: 'Bearer ' + adminToken } });
+  assert.equal(adminSession.status, 200);
+  assert.deepEqual(await adminSession.json(), { role: 'admin' });
   const memberSession=await fetch(base+'/auth/session',{headers:{cookie:memberCookies}});
   assert.equal(memberSession.status,200);
   assert.deepEqual(await memberSession.json(),{authenticated:true,role:'admin'});
-  const memberCannotManageMembers=await fetch(base+'/owner/members',{headers:{authorization:'Bearer '+ownerToken(secret,{sub:provisionedAdmin.userId,account_id:accountId,role:'admin',iss:'devicecontrol-test',aud:'devicecontrol-api',iat:now,exp:now+600,auth_time:now})}});
+  const memberCannotManageMembers=await fetch(base+'/owner/members',{headers:{authorization:'Bearer '+adminToken}});
   assert.equal(memberCannotManageMembers.status,403);
   const readerLogin=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:'ops.reader',password:'reader-password-strong-2026'})});
   assert.equal(readerLogin.status,200);
   assert.equal((await readerLogin.json()).role,'reader');
-  const updateReader=await fetch(base+'/owner/members',{method:'POST',headers,body:JSON.stringify({userId:provisionedReader.userId,username:'ops.reader.renamed',role:'reader'})});
+  const readerCookies=readerLogin.headers.getSetCookie().map(value=>value.split(';')[0]).join('; ');
+  const updateReader=await fetch(base+'/owner/members',{method:'POST',headers,body:JSON.stringify({userId:provisionedReader.userId,username:'ops.reader.renamed',role:'reader',password:'reader-password-reset-2026'})});
   assert.equal(updateReader.status,200);
-  const preservedPasswordLogin=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:'ops.reader.renamed',password:'reader-password-strong-2026'})});
-  assert.equal(preservedPasswordLogin.status,200);
-  assert.equal((await preservedPasswordLogin.json()).role,'reader');
+  const invalidatedReaderSession=await fetch(base+'/auth/session',{headers:{cookie:readerCookies}});
+  assert.equal(invalidatedReaderSession.status,401,'changing a member password invalidates its previously issued JWT');
+  const oldReaderPassword=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:'ops.reader.renamed',password:'reader-password-strong-2026'})});
+  assert.equal(oldReaderPassword.status,401);
+  const resetPasswordLogin=await fetch(base+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({username:'ops.reader.renamed',password:'reader-password-reset-2026'})});
+  assert.equal(resetPasswordLogin.status,200);
+  assert.equal((await resetPasswordLogin.json()).role,'reader');
   const ownerRemoval=await fetch(base+'/owner/members/owner-api-test',{method:'DELETE',headers});
   assert.equal(ownerRemoval.status,403);
   const staleOwnerToken=ownerToken(secret,{sub:'owner-api-test',account_id:accountId,role:'owner',iss:'devicecontrol-test',aud:'devicecontrol-api',iat:now-600,exp:now+300,auth_time:now-600});
   const staleMemberList=await fetch(base+'/owner/members',{headers:{authorization:'Bearer '+staleOwnerToken}});
   assert.equal(staleMemberList.status,401);
-  const revoked=await fetch(base+'/owner/members/'+encodeURIComponent(provisionedAdmin.userId),{method:'DELETE',headers});
-  assert.equal(revoked.status,204);
-  const revokedSession=await fetch(base+'/auth/session',{headers:{cookie:memberCookies}});
-  assert.equal(revokedSession.status,401,'revoking account_members invalidates previously issued JWT sessions');
   const adminMutation = await fetch(base + '/owner/data-requests', {
     method: 'POST', headers: { authorization: 'Bearer ' + adminToken, 'content-type': 'application/json' },
     body: JSON.stringify({ type: 'export', confirmation: 'I request an account data export.' }),
@@ -211,6 +238,10 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
     body: JSON.stringify({ collectionPaused: true, expectedVersion: 0 }),
   });
   assert.equal(adminPause.status, 403);
+  const revoked=await fetch(base+'/owner/members/'+encodeURIComponent(provisionedAdmin.userId),{method:'DELETE',headers});
+  assert.equal(revoked.status,204);
+  const revokedSession=await fetch(base+'/auth/session',{headers:{cookie:memberCookies}});
+  assert.equal(revokedSession.status,401,'revoking account_members invalidates previously issued JWT sessions');
   const pausedSettings = await fetch(base + '/owner/settings/global-pause', {
     method: 'PUT', headers,
     body: JSON.stringify({ collectionPaused: true, expectedVersion: 0 }),
@@ -222,7 +253,7 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   assert.equal((await deviceCapabilities.json()).accountPaused, true);
   const pausedHeartbeat = await fetch(base + '/devices/me/heartbeat', {
     method: 'POST', headers: deviceHeaders,
-    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 70, charging: false, networkTransport: 'unknown', appHealth: 'unknown' }),
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 70, charging: false }),
   });
   assert.equal(pausedHeartbeat.status, 403);
   assert.equal((await pausedHeartbeat.json()).error, 'account_collection_paused');
@@ -295,7 +326,7 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   assert.equal((await blockedPushToken.json()).error, 'privacy_notice_required');
   const pushNoticeAccepted = await fetch(base + '/devices/me/privacy-notice', {
     method: 'POST', headers: deviceHeaders,
-    body: JSON.stringify({ version: 'privacy-notice-v2', acceptedAt: new Date().toISOString() }),
+    body: JSON.stringify({ version: 'privacy-notice-v3', acceptedAt: new Date().toISOString() }),
   });
   assert.equal(pushNoticeAccepted.status, 200);
   const pushConsent = await fetch(base + '/devices/me/capabilities/device_health/consent', {
@@ -390,23 +421,18 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   });
   assert.equal(exportDenied.status, 400);
 
-  const deletionAdminProvision = await fetch(base + '/owner/members', {
+  const deletionMemberProvision = await fetch(base + '/owner/members', {
     method: 'POST', headers,
-    body: JSON.stringify({ username: 'ops.admin.deletion', role: 'admin', password: 'admin-deletion-password-strong-2026' }),
+    body: JSON.stringify({ username: 'ops.deletion', role: 'reader', password: 'deletion-member-password-2026' }),
   });
-  assert.equal(deletionAdminProvision.status, 201);
-  const deletionAdminLogin = await fetch(base + '/auth/login', {
+  assert.equal(deletionMemberProvision.status, 201);
+  const deletionMemberLogin = await fetch(base + '/auth/login', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'ops.admin.deletion', password: 'admin-deletion-password-strong-2026' }),
+    body: JSON.stringify({ username: 'ops.deletion', password: 'deletion-member-password-2026' }),
   });
-  assert.equal(deletionAdminLogin.status, 200);
-  const deletionAdminCookies = deletionAdminLogin.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
-  const deletionReaderLogin = await fetch(base + '/auth/login', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'ops.reader.renamed', password: 'reader-password-strong-2026' }),
-  });
-  assert.equal(deletionReaderLogin.status, 200);
-  const deletionReaderCookies = deletionReaderLogin.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  assert.equal(deletionMemberLogin.status, 200);
+  const deletionMemberCookies = deletionMemberLogin.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  assert.equal((await fetch(base + '/auth/session', { headers: { cookie: deletionMemberCookies } })).status, 200);
 
   const created = await fetch(base + '/owner/data-requests', {
     method: 'POST', headers,
@@ -417,24 +443,18 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   assert.equal(request.status, 'pending');
   assert.equal(request.type, 'delete');
 
-  const adminSessionAfterDeletion = await fetch(base + '/auth/session', { headers: { cookie: deletionAdminCookies } });
-  assert.equal(adminSessionAfterDeletion.status, 401, 'existing admin sessions are invalidated immediately after deletion is requested');
-  const readerSessionAfterDeletion = await fetch(base + '/auth/session', { headers: { cookie: deletionReaderCookies } });
-  assert.equal(readerSessionAfterDeletion.status, 401, 'existing reader sessions are invalidated immediately after deletion is requested');
-  const adminLoginAfterDeletion = await fetch(base + '/auth/login', {
+  const memberSessionAfterDeletionRequest = await fetch(base + '/auth/session', { headers: { cookie: deletionMemberCookies } });
+  assert.equal(memberSessionAfterDeletionRequest.status, 401, 'pending account deletion invalidates existing admin/reader sessions');
+  const adminSessionAfterDeletionRequest = await fetch(base + '/auth/session', { headers: { cookie: memberCookies } });
+  assert.equal(adminSessionAfterDeletionRequest.status, 401, 'pending account deletion also invalidates an already-issued admin session');
+  const memberLoginAfterDeletionRequest = await fetch(base + '/auth/login', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'ops.admin.deletion', password: 'admin-deletion-password-strong-2026' }),
+    body: JSON.stringify({ username: 'ops.deletion', password: 'deletion-member-password-2026' }),
   });
-  assert.equal(adminLoginAfterDeletion.status, 401, 'new admin login is blocked after deletion is requested');
-  const readerLoginAfterDeletion = await fetch(base + '/auth/login', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'ops.reader.renamed', password: 'reader-password-strong-2026' }),
-  });
-  assert.equal(readerLoginAfterDeletion.status, 401, 'new reader login is blocked after deletion is requested');
-  const ownerSessionAfterDeletion = await fetch(base + '/owner/session', { headers });
-  assert.equal(ownerSessionAfterDeletion.status, 200, 'owner session remains available to inspect account deletion status');
-  const ownerDeletionStatus = await fetch(base + '/owner/data-requests/' + request.id, { headers });
-  assert.equal(ownerDeletionStatus.status, 200, 'owner can inspect the pending deletion request');
+  assert.equal(memberLoginAfterDeletionRequest.status, 401, 'pending account deletion blocks new member login');
+  const ownerSettingsDuringDeletion = await fetch(base + '/owner/settings', { headers });
+  assert.equal(ownerSettingsDuringDeletion.status, 200, 'owner session remains available to inspect deletion progress');
+  assert.equal((await ownerSettingsDuringDeletion.json()).deletionRequested, true);
 
   const duplicate = await fetch(base + '/owner/data-requests', {
     method: 'POST', headers,
@@ -456,6 +476,8 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   assert.equal((await status.json()).status, 'pending');
   const hiddenExportStatus = await fetch(base + '/owner/data-requests/' + legacyExport.id, { headers });
   assert.equal(hiddenExportStatus.status, 404);
+  const hiddenExportDownload = await fetch(base + '/owner/data-requests/' + legacyExport.id + '/export', { headers });
+  assert.equal(hiddenExportDownload.status, 404, 'legacy export download stays disabled even when an old export request exists');
 
   const jobs = await database.query('SELECT count(*)::int AS count FROM devicecontrol.data_request_jobs WHERE data_request_id=$1', [request.id]);
   assert.equal(jobs.rows[0].count, 1);
@@ -480,6 +502,8 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   await database.exec(await readFile(new URL('../db/migrations/0014_notification_metadata_lifecycle.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0015_device_privacy_notice_receipts.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0016_account_member_credentials.sql', import.meta.url), 'utf8'));
+  await database.exec(await readFile(new URL('../db/migrations/0017_device_asset_codes.sql', import.meta.url), 'utf8'));
+  await database.exec(await readFile(new URL('../db/migrations/0018_notification_metadata_approval_policy.sql', import.meta.url), 'utf8'));
   const accountId = randomUUID();
   const deviceId = randomUUID();
   const ownerId = 'owner-device-api';
@@ -492,8 +516,8 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'installed_app_inventory',true,1,'owner-grant-v1',$3)", [randomUUID(), deviceId, ownerId]);
   await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'installed_app_inventory','device-consent-v1',false,1,'not_required',now(),now())", [deviceId]);
   await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'selected_notification_metadata',true,1,'owner-grant-v1',$3)", [randomUUID(), deviceId, ownerId]);
-  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v1',true,1,'granted',now(),now())", [deviceId]);
-  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array($2::text),1,'notification-metadata-v1')", [deviceId, 'com.example.chat']);
+  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v2',true,1,'granted',now(),now())", [deviceId]);
+  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array($2::text),1,'notification-metadata-v2')", [deviceId, 'com.example.workportal']);
   const repository = new DataRequestRepository(new EmbeddedPostgresPool(database));
   const credentials = await issueDeviceCredentials({ accountId, deviceId, repository });
   const acceptedConsentVersion = 'device-health-v4';
@@ -505,7 +529,7 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
     iss: 'devicecontrol-test', aud: 'devicecontrol-api',
     iat: now, exp: now + 600, auth_time: now,
   });
-  const testEnv = { NODE_ENV: 'test', AUTH_JWT_SECRET: secret, AUTH_JWT_ISSUER: 'devicecontrol-test', AUTH_JWT_AUDIENCE: 'devicecontrol-api', AUTH_JWT_MAX_TTL_SECONDS: '900', DEVICE_CONSENT_VERSION: acceptedConsentVersion, OWNER_GRANT_VERSION: 'owner-grant-v1' };
+  const testEnv = { NODE_ENV: 'test', AUTH_JWT_SECRET: secret, AUTH_JWT_ISSUER: 'devicecontrol-test', AUTH_JWT_AUDIENCE: 'devicecontrol-api', AUTH_JWT_MAX_TTL_SECONDS: '900', DEVICE_CONSENT_VERSION: acceptedConsentVersion, OWNER_GRANT_VERSION: 'owner-grant-v1', DEVICE_PRIVACY_NOTICE_VERSION:'privacy-notice-v2', DEVICE_PRIVACY_CONTROLLER_NAME:'Integration Company', DEVICE_PRIVACY_CONTACT:'privacy@example.invalid', DEVICE_DATA_PROCESSOR_NAME:'Integration Processor', DEVICE_DATA_REGION:'Test region', DEVICE_BACKUP_RETENTION:'7 days', DEVICE_AUDIT_RETENTION:'30 days', DEVICE_NOTIFICATION_APPROVED_PACKAGES:'com.example.workportal,com.example.calendar' };
   const server = createApiServer({ repository, storage: null, env: testEnv });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
@@ -520,19 +544,23 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   assert.equal(notificationAllowlistRoute.status,200,'selected notification metadata route remains enabled');
   const ownerAllowlistBeforeUpdate=await fetch(base+'/owner/devices/'+deviceId+'/notification-apps',{headers:ownerHeaders});
   assert.equal(ownerAllowlistBeforeUpdate.status,200);
-  assert.deepEqual((await ownerAllowlistBeforeUpdate.json()).packages,['com.example.chat']);
+  assert.deepEqual((await ownerAllowlistBeforeUpdate.json()).packages,['com.example.workportal']);
   const ownerAllowlistUpdate=await fetch(base+'/owner/devices/'+deviceId+'/notification-apps',{
-    method:'PUT',headers:ownerHeaders,body:JSON.stringify({packages:['com.example.chat','com.example.calendar'],expectedVersion:1,grantVersion:'notification-metadata-v1'}),
+    method:'PUT',headers:ownerHeaders,body:JSON.stringify({packages:['com.example.workportal','com.example.calendar'],expectedVersion:1,grantVersion:'notification-metadata-v2'}),
   });
   assert.equal(ownerAllowlistUpdate.status,200);
   const ownerAllowlistUpdatePayload=await ownerAllowlistUpdate.json();
   assert.deepEqual(Object.keys(ownerAllowlistUpdatePayload).sort(),['enabled','grantVersion','packages','updatedAt','version']);
-  assert.deepEqual(ownerAllowlistUpdatePayload.packages,['com.example.calendar','com.example.chat']);
+  assert.deepEqual(ownerAllowlistUpdatePayload.packages,['com.example.calendar','com.example.workportal']);
   assert.equal(ownerAllowlistUpdatePayload.enabled,true);
   assert.equal(ownerAllowlistUpdatePayload.version,2);
-  assert.equal(ownerAllowlistUpdatePayload.grantVersion,'notification-metadata-v1');
+  assert.equal(ownerAllowlistUpdatePayload.grantVersion,'notification-metadata-v2');
   assert.equal('device_id' in ownerAllowlistUpdatePayload,false);
-  const notificationEvent={eventId:randomUUID(),sequence:1,packageName:'com.example.chat',appLabel:'Chat',category:'message',postedAt:new Date().toISOString(),notificationKeyHash:'a'.repeat(64),status:'active'};
+  const unapprovedPackageUpdate=await fetch(base+'/owner/devices/'+deviceId+'/notification-apps',{
+    method:'PUT',headers:ownerHeaders,body:JSON.stringify({packages:['com.example.workportal','com.whatsapp'],expectedVersion:2,grantVersion:'notification-metadata-v2'}),
+  });
+  assert.equal(unapprovedPackageUpdate.status,422);
+  const notificationEvent={eventId:randomUUID(),sequence:1,packageName:'com.example.workportal',appLabel:'Work Portal',category:'system',postedAt:new Date().toISOString(),notificationKeyHash:'a'.repeat(64),status:'active'};
   const notificationBeforeNotice=await fetch(base+'/devices/me/notification-metadata',{
     method:'POST',headers:deviceHeaders,body:JSON.stringify({events:[notificationEvent]}),
   });
@@ -542,23 +570,31 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   const ownerCapabilitiesResponse = await fetch(base + '/owner/devices/' + deviceId + '/capabilities', { headers: ownerHeaders });
   assert.equal(ownerCapabilitiesResponse.status, 200);
   const ownerCapabilities = await ownerCapabilitiesResponse.json();
+  assert.equal(ownerCapabilities.accountPaused, false);
   assert.equal(ownerCapabilities.acceptedGrantVersion, 'owner-grant-v1');
   assert.deepEqual(ownerCapabilities.items.map((item) => item.capability), ['device_health', 'selected_notification_metadata']);
+  await database.query('UPDATE devicecontrol.accounts SET collection_paused_at=now() WHERE id=$1', [accountId]);
+  const pausedOwnerCapabilitiesResponse = await fetch(base + '/owner/devices/' + deviceId + '/capabilities', { headers: ownerHeaders });
+  assert.equal((await pausedOwnerCapabilitiesResponse.json()).accountPaused, true, 'owner capability read model exposes global pause state');
+  await database.query('UPDATE devicecontrol.accounts SET collection_paused_at=NULL WHERE id=$1', [accountId]);
   const ownerHealthGrant = ownerCapabilities.items.find((item) => item.capability === 'device_health');
   assert.equal(ownerHealthGrant.enabled, true);
   assert.equal(ownerHealthGrant.consentEnabled, false);
   assert.equal(ownerHealthGrant.acceptedConsentVersion, acceptedConsentVersion);
-  assert.equal(ownerCapabilities.items.find((item) => item.capability === 'selected_notification_metadata').acceptedConsentVersion, 'notification-metadata-v1');
+  assert.equal(ownerCapabilities.items.find((item) => item.capability === 'selected_notification_metadata').acceptedConsentVersion, 'notification-metadata-v2');
 
   let stateResponse = await fetch(base + '/devices/me/capabilities', { headers: deviceHeaders });
   assert.equal(stateResponse.status, 200);
   const initialCapabilityState = await stateResponse.json();
   assert.equal(initialCapabilityState.acceptedConsentVersion, acceptedConsentVersion);
-  assert.equal(initialCapabilityState.acceptedNotificationConsentVersion, 'notification-metadata-v1');
+  assert.equal(initialCapabilityState.acceptedNotificationConsentVersion, 'notification-metadata-v2');
+  assert.deepEqual(initialCapabilityState.approvedNotificationPackages,['com.example.calendar','com.example.workportal']);
   assert.deepEqual(initialCapabilityState.items.map((item) => item.capability), ['device_health', 'selected_notification_metadata']);
   let health = initialCapabilityState.items.find((item) => item.capability === 'device_health');
   assert.equal(health.enabled, false);
   assert.equal(health.ownerGrantEnabled, true);
+  assert.equal(health.acceptedConsentVersion, acceptedConsentVersion, 'device capability item exposes the version Android checks before transmit');
+  assert.equal(initialCapabilityState.items.find((item) => item.capability === 'selected_notification_metadata').acceptedConsentVersion, 'notification-metadata-v2');
 
   const consent = await fetch(base + '/devices/me/capabilities/device_health/consent', {
     method: 'PUT', headers: deviceHeaders,
@@ -569,7 +605,7 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
 
   const blockedBeforeNotice=await fetch(base+'/devices/me/heartbeat',{
     method:'POST',headers:deviceHeaders,
-    body:JSON.stringify({requestId:randomUUID(),sequence:1,observedAt:new Date().toISOString(),networkTransport:'unknown',appHealth:'unknown'}),
+    body:JSON.stringify({requestId:randomUUID(),sequence:1,observedAt:new Date().toISOString()}),
   });
   assert.equal(blockedBeforeNotice.status,403);
   assert.equal((await blockedBeforeNotice.json()).error,'privacy_notice_required');
@@ -588,6 +624,43 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
     body:JSON.stringify({enabled:true,expectedVersion:health.version,consentVersion:acceptedConsentVersion,osPermissionState:'not_required',userActionAt:new Date().toISOString()}),
   });
   assert.equal(consentAfterNotice.status,200);
+  const currentDeviceCapabilitiesResponse=await fetch(base+'/devices/me/capabilities',{headers:deviceHeaders});
+  const currentDeviceCapabilities=await currentDeviceCapabilitiesResponse.json();
+  const currentHealthCapability=currentDeviceCapabilities.items.find((item)=>item.capability==='device_health');
+  const currentNotificationCapability=currentDeviceCapabilities.items.find((item)=>item.capability==='selected_notification_metadata');
+  assert.equal(currentHealthCapability.enabled,true);
+  assert.equal(currentHealthCapability.acceptedConsentVersion,acceptedConsentVersion);
+  assert.equal(currentHealthCapability.consentCurrent,true);
+  assert.equal(currentHealthCapability.privacyNoticeCurrent,true);
+  assert.equal(currentNotificationCapability.enabled,true);
+  assert.equal(currentNotificationCapability.acceptedConsentVersion,'notification-metadata-v2');
+  const acceptedOwnerGrantVersion=testEnv.OWNER_GRANT_VERSION??'owner-grant-v1';
+  testEnv.OWNER_GRANT_VERSION='owner-grant-v2';
+  const staleGrantCapabilitiesResponse=await fetch(base+'/devices/me/capabilities',{headers:deviceHeaders});
+  const staleGrantCapabilities=await staleGrantCapabilitiesResponse.json();
+  const staleGrantNotification=staleGrantCapabilities.items.find((item)=>item.capability==='selected_notification_metadata');
+  assert.equal(staleGrantNotification.enabled,false);
+  assert.equal(staleGrantNotification.state,'expired');
+  const staleOwnerGrantCapabilitiesResponse=await fetch(base+'/owner/devices/'+deviceId+'/capabilities',{headers:ownerHeaders});
+  const staleOwnerGrantCapabilities=await staleOwnerGrantCapabilitiesResponse.json();
+  const staleOwnerGrantNotification=staleOwnerGrantCapabilities.items.find((item)=>item.capability==='selected_notification_metadata');
+  assert.equal(staleOwnerGrantNotification.enabled,false,'dashboard must expose stale owner grants as needing regrant');
+  assert.equal(staleOwnerGrantNotification.state,'expired');
+  const staleOwnerGrantNotificationPost=await fetch(base+'/devices/me/notification-metadata',{
+    method:'POST',headers:deviceHeaders,body:JSON.stringify({events:[notificationEvent]}),
+  });
+  assert.equal(staleOwnerGrantNotificationPost.status,403,'notification ingestion rejects an owner-grant disclosure version that is no longer accepted');
+  assert.equal((await staleOwnerGrantNotificationPost.json()).error,'notification_capability_disabled');
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.notification_metadata_events WHERE device_id=$1',[deviceId])).rows[0].count,0);
+  testEnv.OWNER_GRANT_VERSION=acceptedOwnerGrantVersion;
+  await database.query("UPDATE devicecontrol.device_consent_receipts SET consent_version='notification-metadata-v0' WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
+  const staleNotificationConsentPost=await fetch(base+'/devices/me/notification-metadata',{
+    method:'POST',headers:deviceHeaders,body:JSON.stringify({events:[notificationEvent]}),
+  });
+  assert.equal(staleNotificationConsentPost.status,403,'notification ingestion rejects a stale notification-consent disclosure version');
+  assert.equal((await staleNotificationConsentPost.json()).error,'notification_capability_disabled');
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.notification_metadata_events WHERE device_id=$1',[deviceId])).rows[0].count,0);
+  await database.query("UPDATE devicecontrol.device_consent_receipts SET consent_version='notification-metadata-v2' WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
   testEnv.DEVICE_CONSENT_VERSION = 'device-health-v5';
   const rotatedCapabilitiesResponse = await fetch(base + '/owner/devices/' + deviceId + '/capabilities', { headers: ownerHeaders });
   const rotatedCapabilities = await rotatedCapabilitiesResponse.json();
@@ -595,19 +668,61 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   assert.equal(staleHealthConsent.consentEnabled, true, 'historical receipt remains recorded after disclosure rotation');
   assert.equal(staleHealthConsent.consentVersion, acceptedConsentVersion);
   assert.equal(staleHealthConsent.acceptedConsentVersion, 'device-health-v5');
+  assert.equal(staleHealthConsent.consentCurrent, false);
+  assert.equal(staleHealthConsent.privacyNoticeCurrent, true);
+  assert.equal(staleHealthConsent.state, 'expired');
+  const rotatedDeviceCapabilitiesResponse = await fetch(base + '/devices/me/capabilities', { headers: deviceHeaders });
+  assert.equal(rotatedDeviceCapabilitiesResponse.status, 200);
+  const rotatedDeviceCapabilities = await rotatedDeviceCapabilitiesResponse.json();
+  const staleDeviceHealth = rotatedDeviceCapabilities.items.find((item) => item.capability === 'device_health');
+  assert.equal(staleDeviceHealth.consentVersion, acceptedConsentVersion);
+  assert.equal(rotatedDeviceCapabilities.acceptedConsentVersion, 'device-health-v5');
+  assert.equal(staleDeviceHealth.acceptedConsentVersion, 'device-health-v5');
+  assert.equal(staleDeviceHealth.enabled, false, 'a stale device-health receipt is not an effective capability');
+  assert.equal(staleDeviceHealth.state, 'expired');
+  const staleConsentHeartbeat = await fetch(base + '/devices/me/heartbeat', {
+    method: 'POST', headers: deviceHeaders,
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString() }),
+  });
+  assert.equal(staleConsentHeartbeat.status, 403, 'server rejects health data after the accepted consent version rotates');
+  assert.equal((await staleConsentHeartbeat.json()).error, 'capability_disabled');
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.device_snapshots WHERE device_id=$1', [deviceId])).rows[0].count, 0);
   testEnv.DEVICE_CONSENT_VERSION = acceptedConsentVersion;
-  const acceptedNoticePayload=await acceptedNotice.json();
-  assert.equal(acceptedNoticePayload.version,'privacy-notice-v2');
+  testEnv.DEVICE_PRIVACY_NOTICE_VERSION = 'privacy-notice-v3';
+  const staleNoticeOwnerResponse = await fetch(base + '/owner/devices/' + deviceId + '/capabilities', { headers: ownerHeaders });
+  const staleNoticeOwner = await staleNoticeOwnerResponse.json();
+  const staleNoticeOwnerHealth = staleNoticeOwner.items.find((item) => item.capability === 'device_health');
+  assert.equal(staleNoticeOwnerHealth.privacyNoticeCurrent, false);
+  assert.equal(staleNoticeOwnerHealth.state, 'expired');
+  const staleNoticeDeviceResponse = await fetch(base + '/devices/me/capabilities', { headers: deviceHeaders });
+  const staleNoticeDevice = await staleNoticeDeviceResponse.json();
+  const staleNoticeDeviceHealth = staleNoticeDevice.items.find((item) => item.capability === 'device_health');
+  assert.equal(staleNoticeDeviceHealth.enabled, false);
+  assert.equal(staleNoticeDeviceHealth.state, 'expired');
+  assert.equal(staleNoticeDeviceHealth.privacyNoticeCurrent, false);
+  const staleNoticeHeartbeat = await fetch(base + '/devices/me/heartbeat', {
+    method: 'POST', headers: deviceHeaders,
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString() }),
+  });
+  assert.equal(staleNoticeHeartbeat.status, 403);
+  assert.equal((await staleNoticeHeartbeat.json()).error, 'privacy_notice_required');
+  testEnv.DEVICE_PRIVACY_NOTICE_VERSION = 'privacy-notice-v3';
+  const upgradedNotice=await fetch(base+'/devices/me/privacy-notice',{
+    method:'POST',headers:deviceHeaders,body:JSON.stringify({version:'privacy-notice-v3',acceptedAt:new Date().toISOString()}),
+  });
+  assert.equal(upgradedNotice.status,200);
+  const acceptedNoticePayload=await upgradedNotice.json();
+  assert.equal(acceptedNoticePayload.version,'privacy-notice-v3');
   assert.equal(acceptedNoticePayload.unchanged,false);
   const acceptedNoticeRead=await fetch(base+'/devices/me/privacy-notice',{headers:deviceHeaders});
   assert.equal(acceptedNoticeRead.status,200);
   assert.equal((await acceptedNoticeRead.json()).current,true);
   const repeatedNotice=await fetch(base+'/devices/me/privacy-notice',{
-    method:'POST',headers:deviceHeaders,body:JSON.stringify({version:'privacy-notice-v2',acceptedAt:new Date(Date.parse(acceptedAt)+60000).toISOString()}),
+    method:'POST',headers:deviceHeaders,body:JSON.stringify({version:'privacy-notice-v3',acceptedAt:new Date(Date.parse(acceptedAt)+60000).toISOString()}),
   });
   assert.equal(repeatedNotice.status,200);
   assert.equal((await repeatedNotice.json()).unchanged,true);
-  assert.equal((await database.query("SELECT count(*)::int AS count FROM devicecontrol.security_audit_events WHERE account_id=$1 AND action='device.privacy_notice.accepted'",[accountId])).rows[0].count,1);
+  assert.equal((await database.query("SELECT count(*)::int AS count FROM devicecontrol.security_audit_events WHERE account_id=$1 AND action='device.privacy_notice.accepted'",[accountId])).rows[0].count,2);
   const notificationAfterNotice=await fetch(base+'/devices/me/notification-metadata',{
     method:'POST',headers:deviceHeaders,body:JSON.stringify({events:[notificationEvent]}),
   });
@@ -618,30 +733,70 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   assert.equal(ownerNotificationHistory.status,200);
   const ownerNotificationHistoryPayload=await ownerNotificationHistory.json();
   assert.equal(ownerNotificationHistoryPayload.items.length,1);
-  assert.equal(ownerNotificationHistoryPayload.items[0].packageName,'com.example.chat');
-  assert.equal(ownerNotificationHistoryPayload.items[0].appLabel,'Chat');
+  assert.equal(ownerNotificationHistoryPayload.items[0].packageName,'com.example.workportal');
+  assert.equal(ownerNotificationHistoryPayload.items[0].appLabel,'Work Portal');
   assert.equal('title' in ownerNotificationHistoryPayload.items[0],false);
   assert.equal('body' in ownerNotificationHistoryPayload.items[0],false);
   assert.equal(ownerNotificationHistoryPayload.nextCursor,null);
+  const ownerNotificationApps=await fetch(base+'/owner/devices/'+deviceId+'/notification-apps',{headers:ownerHeaders});
+  const ownerNotificationAppsPayload=await ownerNotificationApps.json();
+  assert.equal(ownerNotificationApps.status,200);
+  assert.equal(ownerNotificationAppsPayload.eventCount,1);
+  assert.ok(ownerNotificationAppsPayload.lastNotificationAt);
+  const deviceNotificationApps=await fetch(base+'/devices/me/notification-apps',{headers:deviceHeaders});
+  const deviceNotificationAppsPayload=await deviceNotificationApps.json();
+  assert.equal(deviceNotificationApps.status,200);
+  assert.equal(deviceNotificationAppsPayload.eventCount,1);
   const assertNotificationHistoryDenied=async(label)=>{
     const response=await fetch(base+'/owner/devices/'+deviceId+'/notification-metadata',{headers:ownerHeaders});
     assert.equal(response.status,403,`${label} must block owner history reads`);
     assert.deepEqual(await response.json(),{error:'notification_capability_disabled'});
   };
+  const assertNotificationSummaryHidden=async(label)=>{
+    for(const [path,headers] of [
+      ['/owner/devices/'+deviceId+'/notification-apps',ownerHeaders],
+      ['/devices/me/notification-apps',deviceHeaders],
+    ]){
+      const response=await fetch(base+path,{headers});
+      const payload=await response.json();
+      assert.equal(response.status,200,`${label} keeps the allowlist configuration readable for regrant`);
+      assert.equal('eventCount' in payload,false,`${label} must hide event counts`);
+      assert.equal('lastNotificationAt' in payload,false,`${label} must hide event timestamps`);
+      assert.deepEqual([...payload.packages].sort(),['com.example.calendar','com.example.workportal']);
+    }
+  };
   await database.query("UPDATE devicecontrol.capability_grants SET enabled=false WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
   await assertNotificationHistoryDenied('revoked owner grant');
+  await assertNotificationSummaryHidden('revoked owner grant');
   await database.query("UPDATE devicecontrol.capability_grants SET enabled=true WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
   await database.query("UPDATE devicecontrol.device_consent_receipts SET enabled=false WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
   await assertNotificationHistoryDenied('revoked device consent');
+  await assertNotificationSummaryHidden('revoked device consent');
   await database.query("UPDATE devicecontrol.device_consent_receipts SET enabled=true WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
   await database.query("UPDATE devicecontrol.device_consent_receipts SET os_permission_state='denied' WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
   await assertNotificationHistoryDenied('revoked Android notification permission');
+  await assertNotificationSummaryHidden('revoked Android notification permission');
   await database.query("UPDATE devicecontrol.device_consent_receipts SET os_permission_state='granted' WHERE device_id=$1 AND capability='selected_notification_metadata'",[deviceId]);
   await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v1' WHERE id=$1",[deviceId]);
   await assertNotificationHistoryDenied('stale device privacy notice');
-  await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v2' WHERE id=$1",[deviceId]);
+  await assertNotificationSummaryHidden('stale device privacy notice');
+  const staleNoticeCapabilitiesResponse=await fetch(base+'/devices/me/capabilities',{headers:deviceHeaders});
+  const staleNoticeCapabilities=await staleNoticeCapabilitiesResponse.json();
+  const staleNoticeNotification=staleNoticeCapabilities.items.find((item)=>item.capability==='selected_notification_metadata');
+  assert.equal(staleNoticeNotification.enabled,false);
+  assert.equal(staleNoticeNotification.state,'expired');
+  await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v3',privacy_notice_accepted_at=now()+interval '10 minutes' WHERE id=$1",[deviceId]);
+  await assertNotificationHistoryDenied('future-dated device privacy notice receipt');
+  await assertNotificationSummaryHidden('future-dated device privacy notice receipt');
+  const futureNoticeCapabilitiesResponse=await fetch(base+'/devices/me/capabilities',{headers:deviceHeaders});
+  const futureNoticeCapabilities=await futureNoticeCapabilitiesResponse.json();
+  const futureNoticeNotification=futureNoticeCapabilities.items.find((item)=>item.capability==='selected_notification_metadata');
+  assert.equal(futureNoticeNotification.enabled,false);
+  assert.equal(futureNoticeNotification.state,'expired');
+  await database.query("UPDATE devicecontrol.devices SET privacy_notice_accepted_at=now() WHERE id=$1",[deviceId]);
   await database.query('UPDATE devicecontrol.accounts SET collection_paused_at=now() WHERE id=$1',[accountId]);
   await assertNotificationHistoryDenied('account-wide collection pause');
+  await assertNotificationSummaryHidden('account-wide collection pause');
   await database.query('UPDATE devicecontrol.accounts SET collection_paused_at=NULL WHERE id=$1',[accountId]);
   const deleteOwnerNotificationHistory=await fetch(base+'/owner/devices/'+deviceId+'/notification-metadata',{method:'DELETE',headers:ownerHeaders});
   assert.equal(deleteOwnerNotificationHistory.status,200);
@@ -650,27 +805,33 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   assert.equal(emptyOwnerNotificationHistory.status,200);
   assert.deepEqual((await emptyOwnerNotificationHistory.json()).items,[]);
 
+  const outOfScopeHealthFields = await fetch(base + '/devices/me/heartbeat', {
+    method: 'POST', headers: deviceHeaders,
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), networkTransport: 'unknown', appHealth: 'unknown' }),
+  });
+  assert.equal(outOfScopeHealthFields.status, 422, 'network transport and app-health telemetry are outside the approved device-health contract');
+
   const invalidMetadataHeartbeat = await fetch(base + '/devices/me/heartbeat', {
     method: 'POST', headers: deviceHeaders,
-    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), networkTransport: 'unknown', appHealth: 'unknown', deviceInfo: { manufacturer: 'Test', model: 'Bad', androidVersion: '15', androidSdk: 25, appVersion: '0.1.0' } }),
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), deviceInfo: { manufacturer: 'Test', model: 'Bad', androidVersion: '15', androidSdk: 25, appVersion: '0.1.0' } }),
   });
   assert.equal(invalidMetadataHeartbeat.status, 422);
 
   const heartbeat = await fetch(base + '/devices/me/heartbeat', {
     method: 'POST', headers: deviceHeaders,
-    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 70, charging: false, networkTransport: 'unknown', appHealth: 'unknown', deviceInfo: { manufacturer: 'Google', model: 'Pixel 9', androidVersion: '15', androidSdk: 35, appVersion: '1.0.0' } }),
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 70, charging: false, deviceInfo: { manufacturer: 'Google', model: 'Pixel 9', androidVersion: '15', androidSdk: 35, appVersion: '1.0.0' } }),
   });
   assert.equal(heartbeat.status, 202);
 
   const changedMetadata = { manufacturer: 'Samsung', model: 'Galaxy S26', androidVersion: '16', androidSdk: 36, appVersion: '1.1.0' };
   const changedHeartbeat = await fetch(base + '/devices/me/heartbeat', {
     method: 'POST', headers: deviceHeaders,
-    body: JSON.stringify({ requestId: randomUUID(), sequence: 2, observedAt: new Date().toISOString(), batteryPercent: 69, charging: true, networkTransport: 'unknown', appHealth: 'unknown', deviceInfo: changedMetadata }),
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 2, observedAt: new Date().toISOString(), batteryPercent: 69, charging: true, deviceInfo: changedMetadata }),
   });
   assert.equal(changedHeartbeat.status, 202);
   const omittedMetadataHeartbeat = await fetch(base + '/devices/me/heartbeat', {
     method: 'POST', headers: deviceHeaders,
-    body: JSON.stringify({ requestId: randomUUID(), sequence: 3, observedAt: new Date().toISOString(), batteryPercent: 68, charging: false, networkTransport: 'unknown', appHealth: 'unknown' }),
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 3, observedAt: new Date().toISOString(), batteryPercent: 68, charging: false }),
   });
   assert.equal(omittedMetadataHeartbeat.status, 202);
   await database.query(`INSERT INTO devicecontrol.device_snapshots(id,device_id,request_id,sequence,observed_at,received_at,battery_percent,charging,network_transport,app_health)
@@ -764,7 +925,7 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
 
   const blockedHeartbeat = await fetch(base + '/devices/me/heartbeat', {
     method: 'POST', headers: deviceHeaders,
-    body: JSON.stringify({ requestId: randomUUID(), sequence: 2, observedAt: new Date().toISOString(), batteryPercent: 69, charging: false, networkTransport: 'wifi', appHealth: 'healthy' }),
+    body: JSON.stringify({ requestId: randomUUID(), sequence: 2, observedAt: new Date().toISOString(), batteryPercent: 69, charging: false }),
   });
   assert.equal(blockedHeartbeat.status, 403);
   const blockedEvent = await fetch(base + '/devices/me/events', {
@@ -808,6 +969,8 @@ test.skip('legacy file deletion HTTP endpoint remains disabled; storage cleanup 
   await database.exec(await readFile(new URL('../db/migrations/0014_notification_metadata_lifecycle.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0015_device_privacy_notice_receipts.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0016_account_member_credentials.sql', import.meta.url), 'utf8'));
+  await database.exec(await readFile(new URL('../db/migrations/0017_device_asset_codes.sql', import.meta.url), 'utf8'));
+  await database.exec(await readFile(new URL('../db/migrations/0018_notification_metadata_approval_policy.sql', import.meta.url), 'utf8'));
   const accountId = randomUUID();
   const deviceId = randomUUID();
   const fileId = randomUUID();
@@ -866,7 +1029,7 @@ test.skip('legacy file deletion HTTP endpoint remains disabled; storage cleanup 
 test.skip('legacy upload-intent HTTP endpoint remains disabled for this product', async (t) => {
   const database = new PGlite();
   t.after(async () => database.close());
-  for (const migration of ['0001_devicecontrol_schema.sql','0002_durable_data_requests.sql','0003_validate_relations_and_queue_state.sql','0004_account_deletion_lock.sql','0005_device_android_version.sql','0006_rate_limit_expiry_index.sql','0007_privacy_retention_indexes.sql','0008_device_health_retention.sql','0009_account_collection_pause.sql','0010_upload_pause_generation_and_file_expiry.sql','0011_device_snapshot_metadata.sql','0012_device_sync_controls.sql','0013_fcm_device_tokens.sql','0014_notification_metadata_lifecycle.sql','0015_device_privacy_notice_receipts.sql','0016_account_member_credentials.sql']) {
+  for (const migration of ['0001_devicecontrol_schema.sql','0002_durable_data_requests.sql','0003_validate_relations_and_queue_state.sql','0004_account_deletion_lock.sql','0005_device_android_version.sql','0006_rate_limit_expiry_index.sql','0007_privacy_retention_indexes.sql','0008_device_health_retention.sql','0009_account_collection_pause.sql','0010_upload_pause_generation_and_file_expiry.sql','0011_device_snapshot_metadata.sql','0012_device_sync_controls.sql','0013_fcm_device_tokens.sql','0014_notification_metadata_lifecycle.sql','0015_device_privacy_notice_receipts.sql','0016_account_member_credentials.sql','0017_device_asset_codes.sql','0018_notification_metadata_approval_policy.sql']) {
     await database.exec(await readFile(new URL('../db/migrations/' + migration, import.meta.url), 'utf8'));
   }
   const accountId=randomUUID();

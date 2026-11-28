@@ -30,6 +30,8 @@ test('keyset pagination preserves PostgreSQL microseconds across device and tele
   await database.exec(await readFile(new URL('./migrations/0014_notification_metadata_lifecycle.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('./migrations/0015_device_privacy_notice_receipts.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('./migrations/0016_account_member_credentials.sql', import.meta.url), 'utf8'));
+  await database.exec(await readFile(new URL('./migrations/0017_device_asset_codes.sql', import.meta.url), 'utf8'));
+  await database.exec(await readFile(new URL('./migrations/0018_notification_metadata_approval_policy.sql', import.meta.url), 'utf8'));
   const pool = {
     query: (sql, params = []) => database.query(sql, params),
     async connect() {
@@ -48,10 +50,10 @@ test('keyset pagination preserves PostgreSQL microseconds across device and tele
     await database.query('INSERT INTO devicecontrol.devices(id,account_id,installation_id,label,status,created_at) VALUES($1,$2,$3,$4,\'active\',$5)', [id, accountId, installationId, id, createdAt[index]]);
   }
   const notificationDeviceId = '00000000-0000-4000-8000-000000000001';
-  await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v2',privacy_notice_accepted_at=now() WHERE id=$1", [notificationDeviceId]);
+  await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v3',privacy_notice_accepted_at=now() WHERE id=$1", [notificationDeviceId]);
   await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'selected_notification_metadata',true,1,'owner-grant-v1','pagination-owner')", ['70000000-0000-4000-8000-000000000001', notificationDeviceId]);
-  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v1',true,1,'granted',now(),now())", [notificationDeviceId]);
-  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array('com.example.visible'::text),1,'notification-metadata-v1')", [notificationDeviceId]);
+  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v2',true,1,'granted',now(),now())", [notificationDeviceId]);
+  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array('com.example.visible'::text),1,'notification-metadata-v2')", [notificationDeviceId]);
 
   const first = await repository.listOwnedDevices({ accountId, limit: 2 });
   assert.deepEqual(first.items.map((device) => device.id), [

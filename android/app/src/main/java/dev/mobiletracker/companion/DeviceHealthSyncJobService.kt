@@ -124,6 +124,26 @@ class DeviceHealthSyncJobService : JobService() {
             DeviceHealthSyncOutcome.TRANSIENT_FAILURE
         } else DeviceHealthSyncOutcome.GATE_CLOSED
         val capabilitiesResponse = org.json.JSONObject(stateResponse.body)
+        val approvedPackages = runCatching {
+            val approvedArray = capabilitiesResponse.optJSONArray("approvedNotificationPackages") ?: org.json.JSONArray()
+            NotificationMetadataPolicy.approvedPackageSet((0 until approvedArray.length()).map { approvedArray.getString(it) })
+        }.getOrDefault(emptySet())
+        val previousApprovedPackages = settings.getStringSet("notification_approved_packages", emptySet())?.toSet().orEmpty()
+        if (previousApprovedPackages != approvedPackages) {
+            val approvalUpdateSaved = NotificationMetadataCaptureLock.withLock {
+                val saved = settings.edit().putStringSet("notification_approved_packages", approvedPackages)
+                    .putStringSet("notification_user_allowed_packages", emptySet())
+                    .putBoolean("notification_consent_accepted", false)
+                    .putBoolean("notification_feature_enabled", false)
+                    .putBoolean("notification_activation_requested", false)
+                    .putBoolean("notification_consent_report_pending", false)
+                    .putBoolean("notification_consent_action_enabled", false)
+                    .putLong("notification_gate_confirmed_at", 0L).commit()
+                if (saved) runCatching { NotificationMetadataStore(this).use { it.clear() } }
+                saved
+            }
+            if (!approvalUpdateSaved) return DeviceHealthSyncOutcome.TRANSIENT_FAILURE
+        }
         val accountIsPaused = !capabilitiesResponse.has("accountPaused") || capabilitiesResponse.optBoolean("accountPaused", true)
         settings.edit().putInt(SYNC_INTERVAL_KEY, DeviceHealthSyncPolicy.normalizeInterval(capabilitiesResponse.optInt("syncIntervalMinutes", 15))).apply()
         if (accountIsPaused) {
@@ -146,7 +166,9 @@ class DeviceHealthSyncJobService : JobService() {
             state.optBoolean("enabled", false), state.optString("state"), state.optString("osPermissionState"),
             accountPaused = false,
         )
-        if (!allowed || !isActive()) return notificationResult.asOutcome()
+        val localHealthConsent = settings.getBoolean("device_health_local_consent_enabled", false) &&
+            !settings.getBoolean("device_health_consent_report_pending", false)
+        if (!allowed || !localHealthConsent || !isActive()) return notificationResult.asOutcome()
         val finalCapabilityResponse = runCatching { api.readCapabilities(credentials.accessToken) }.getOrElse {
             return DeviceHealthSyncOutcome.TRANSIENT_FAILURE
         }
@@ -156,13 +178,19 @@ class DeviceHealthSyncJobService : JobService() {
             DeviceHealthSyncOutcome.TRANSIENT_FAILURE -> return DeviceHealthSyncOutcome.TRANSIENT_FAILURE
             else -> return notificationResult.asOutcome()
         }
-        if (!isActive() || settings.getBoolean("global_paused", true)) return DeviceHealthSyncOutcome.GATE_CLOSED
+        if (!isActive() || settings.getBoolean("global_paused", true) ||
+            !settings.getBoolean("device_health_local_consent_enabled", false) ||
+            settings.getBoolean("device_health_consent_report_pending", false)) return DeviceHealthSyncOutcome.GATE_CLOSED
 
         val health = DeviceHealthReader.read(this)
-        if (!isActive() || settings.getBoolean("global_paused", true)) return DeviceHealthSyncOutcome.GATE_CLOSED
+        if (!isActive() || settings.getBoolean("global_paused", true) ||
+            !settings.getBoolean("device_health_local_consent_enabled", false) ||
+            settings.getBoolean("device_health_consent_report_pending", false)) return DeviceHealthSyncOutcome.GATE_CLOSED
         val sequence = settings.getLong("heartbeat_sequence", 0L) + 1L
         if (!settings.edit().putLong("heartbeat_sequence", sequence).commit()) return DeviceHealthSyncOutcome.TRANSIENT_FAILURE
-        if (!isActive() || settings.getBoolean("global_paused", true)) return DeviceHealthSyncOutcome.GATE_CLOSED
+        if (!isActive() || settings.getBoolean("global_paused", true) ||
+            !settings.getBoolean("device_health_local_consent_enabled", false) ||
+            settings.getBoolean("device_health_consent_report_pending", false)) return DeviceHealthSyncOutcome.GATE_CLOSED
         val heartbeat = api.heartbeat(credentials.accessToken, sequence, health.batteryPercent, health.charging, DeviceInfoReader.read(this))
         return when {
             heartbeat.status == 202 && isActive() -> {

@@ -63,9 +63,14 @@ test('export artifact retrieval is account-scoped and expiry-filtered', async ()
   const pool = fakePool((sql) => ({ rowCount: 1, rows: sql.includes('data_request_artifacts') ? [{ payload: { devices: [] }, expires_at: new Date() }] : [] }));
   const repository = new DataRequestRepository(pool);
   const artifact = await repository.getDataRequestArtifact({ accountId: 'account-1', requestId: 'request-1' });
-  assert.deepEqual(artifact.payload, { devices: [] });
-  assert.match(pool.statements[0].sql, /a\.account_id=\$1/);
-  assert.match(pool.statements[0].sql, /a\.expires_at>\$3/);
+  assert.deepEqual(artifact.payload, {
+    devices: [], deviceHealthSnapshots: [], notificationMetadata: [], notificationAllowlists: [], events: [],
+    capabilityGrants: [], deviceConsents: [], devicePermissionStates: [], installedAppSnapshots: [], locationSamples: [], files: [],
+  });
+  const artifactQuery = pool.statements.find((statement) => statement.sql.includes('data_request_artifacts'));
+  assert.ok(artifactQuery);
+  assert.match(artifactQuery.sql, /a\.account_id=\$1/);
+  assert.match(artifactQuery.sql, /a\.expires_at>\$3/);
 });
 
 test('upload intent is inserted only while both file grants and their versions remain active', async () => {
@@ -110,6 +115,7 @@ test('device capability read model uses the public camelCase contract and effect
       disclosure_version: 'owner-grant-v1', device_consent_enabled: true,
       consent_version: 'device-consent-v1', state_version: 4,
       os_permission_state: 'not_required', received_at: new Date('2026-01-01T00:00:00Z'),
+      privacy_notice_version: 'privacy-notice-v3', privacy_notice_accepted_at: new Date().toISOString(),
     }],
   }));
   const repository = new DataRequestRepository(pool);

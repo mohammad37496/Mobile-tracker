@@ -6,6 +6,7 @@
 - Expected SHA-256: `d56fdb9f42beb123595f809d4c206efbfdd58f9436064f9bff4f5673195c8f77`
 - Tool: REA `6.7.0`
 - The file-transfer request is tracked separately; absence of the file is a hard stop. Do not substitute another APK or silently accept a hash mismatch.
+- At the 2026-11-28 audit, `D:\hirmand\my mobile tracker\reference\app.apk` was absent. Three preserved copies at `D:\hirmand\app.apk`, `D:\hirmand\reference\app.apk` and `D:\hirmand\DeviceControl\reference\app.apk` were hash-identical; the retained raw REA run was generated from the `DeviceControl` copy. Do not copy/transfer a file as part of this read-only audit.
 
 ## Static-only workflow
 
@@ -27,11 +28,10 @@ The script verifies the SHA-256 before running REA. It captures doctor/capabilit
 
 ## Known tool limitations at the last environment check
 
-- REA CLI 6.7.0 and its Android package inspection commands are available.
-- JADX and Ghidra are not configured; Hopper is unsupported on this Windows host. Java 25.0.3 is present.
-- `inspect-apktool-client` must be checked at run time; resource decode may be unavailable if apktool is not installed.
-- The hash-matched APK has no `.dex`/`.jar` entries and no recognized DEX magic. `inspect-android-package` and `decode-android-resources` could not complete because JADX/apktool are unavailable; the decoded manifest/resources were obtained with Android SDK `aapt` instead.
-- REA `extract-artifact` refuses bulk extraction because 17 resource paths collide under Windows case-insensitive path semantics. The analysis script reads the ZIP without extraction and writes only selected ELF entries under generated unique names.
+- REA CLI 6.7.0 was present. In the retained run, `rea-capabilities`, artifact inventory, ZIP analysis and all seven selected ELF inspections succeeded; `rea-doctor` exited 1 because optional analysis engines and a VS Code registration were unavailable/misaligned.
+- JADX and Ghidra were not configured; Hopper was unsupported on this Windows host; IDA and Kuna were not configured. Java 25.0.3 was present.
+- `inspect-apktool-client` reported that the apktool launcher was not found. `inspect-android-package` reported that the caller-supplied JADX MCP JAR was not configured; `decode-android-resources` reported unavailable apktool. These failed probes are unknown, not negative feature findings. The decoded manifest/resources were separately obtained with Android SDK `aapt`; raw AAPT console output is not in the retained REA run directory.
+- The hash-matched APK has no `.dex`/`.jar` entries and no recognized DEX magic. REA `extract-artifact` refused bulk extraction because `res/2f.xml` and `res/2F.xml` cannot both be stored by the destination filesystem. The custom ZIP script read the archive without bulk extraction and wrote only seven selected ELF entries under generated unique names.
 - Ghidra is not configured and Hopper is unsupported on Windows, so native function decompilation is not available. REA artifact inspection did complete for each extracted ELF file.
 - APK signature verification fails with a v2 chunked SHA-256 digest mismatch. Keep the APK static-only; do not install or execute it.
 

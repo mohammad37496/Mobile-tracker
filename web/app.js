@@ -5,6 +5,8 @@ import { getGlobalPauseAction, getGlobalPausePresentation } from './src/global-p
 import { apiErrorMessage, fetchAllPages } from './src/dashboard-api.mjs';
 import { buildSecurityEventsPath, getConnectivityPresentation, getSecurityEventDisplay } from './src/dashboard-ui.mjs';
 import { createOrganizationMembersApi, getMemberDisplay, validateMemberInput } from './src/dashboard-members.mjs';
+import { fetchNotificationHistory, getNotificationHistoryPresentation, isNotificationConsentCurrent, isNotificationCapabilityEffectivelyActive } from './src/notification-history-state.mjs';
+import { bindAssetCodeForm } from './src/asset-code-form.mjs';
 
 const $ = (id) => document.getElementById(id);
 const API = document.querySelector('meta[name="mobiletracker-api"]')?.content || '/v1';
@@ -14,6 +16,7 @@ let selectedId = null;
 let refreshTimer = null;
 let notificationCursor = null;
 let notificationCapability = null;
+let notificationAccountPaused = true;
 let notificationAcceptedGrantVersion = null;
 let notificationAllowlist = { packages:[], version:0, eventCount:0 };
 let currentRole = null;
@@ -303,7 +306,7 @@ function renderStats() {
 function renderAlerts() {
   const alerts = [];
   for (const device of devices) {
-    const label = device.label || device.model || 'گوشی';
+    const label = device.assetCode || device.label || device.model || 'گوشی';
     if (device.status !== 'active') continue;
     if (!isOnline(device)) alerts.push({ type:'offline', title:`${label} آفلاین است`, detail:`آخرین ارتباط: ${formatDate(device.lastSeenAt)}` });
     if (Number.isInteger(device.batteryPercent) && device.batteryPercent <= 20 && device.charging !== true) {
@@ -319,12 +322,12 @@ function renderDevices() {
   $('device-list').innerHTML = visibleDevices.length ? visibleDevices.map((device) => {
     const online = isOnline(device);
     const battery = Number.isInteger(device.batteryPercent) ? `${numberFa(device.batteryPercent)}٪` : 'بدون گزارش باتری';
-    return `<button type="button" class="device-card ${device.id === selectedId ? 'selected' : ''}" data-device="${escapeHtml(device.id)}"><span class="device-card-top"><span class="device-glyph" aria-hidden="true">▣</span><span class="connection ${online ? 'online' : ''}">${online ? 'آنلاین' : 'آفلاین'}</span></span><strong>${escapeHtml(device.label || 'گوشی بدون نام')}</strong><small>${escapeHtml([device.manufacturer, device.model].filter(Boolean).join(' ') || 'مدل ثبت نشده')}</small><span class="device-battery"><b>${battery}</b><span>${chargingLabel(device.charging)}</span></span></button>`;
+    return `<button type="button" class="device-card ${device.id === selectedId ? 'selected' : ''}" data-device="${escapeHtml(device.id)}"><span class="device-card-top"><span class="device-glyph" aria-hidden="true">▣</span><span class="connection ${online ? 'online' : ''}">${online ? 'آنلاین' : 'آفلاین'}</span></span><strong>${escapeHtml(device.assetCode || device.label || 'گوشی بدون کد دارایی')}</strong><small>${escapeHtml([device.manufacturer, device.model].filter(Boolean).join(' ') || 'مدل ثبت نشده')}</small><span class="device-battery"><b>${battery}</b><span>${chargingLabel(device.charging)}</span></span></button>`;
   }).join('') : `<p class="empty">${devices.length ? 'دستگاهی با این جست‌وجو و وضعیت پیدا نشد.' : 'هنوز گوشی‌ای به حساب شما متصل نشده است. اپلیکیشن را روی گوشی نصب و با همین حساب وارد کنید.'}</p>`;
   $('device-list').querySelectorAll('[data-device]').forEach((button) => button.addEventListener('click', () => selectDevice(button.dataset.device)));
 }
 
-function renderCapabilitySummary(items, error = null) {
+function renderCapabilitySummary(items, error = null, accountPaused = false) {
   if (!items && error) {
     $('capability-summary').innerHTML = `<p class="form-error">دریافت وضعیت قابلیت‌ها ناموفق بود: ${escapeHtml(error)}</p>`;
     return;
@@ -333,7 +336,7 @@ function renderCapabilitySummary(items, error = null) {
     $('capability-summary').innerHTML = '<p class="empty">در حال دریافت وضعیت مجوز و رضایت…</p>';
     return;
   }
-  const summary = getCapabilitySummary(items);
+  const summary = getCapabilitySummary(items, { accountPaused });
   $('capability-summary').innerHTML = `<div class="section-title"><div><p class="eyebrow">شفافیت دسترسی‌ها</p><h3>وضعیت مجوز و رضایت هر قابلیت</h3></div></div><div class="capability-grid">${summary.map((item) => `<article class="capability-item ${item.available ? '' : 'unavailable'}"><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.grant)}</small><small>${escapeHtml(item.consent)}</small><small>${escapeHtml(item.permission)}</small><b>${escapeHtml(item.effective)}</b></article>`).join('')}</div>`;
 }
 
@@ -355,10 +358,14 @@ function renderDetail(device, capabilityPayload = null, capabilityError = null) 
   const batteryLabel = percent === null ? '—' : `${numberFa(percent)}٪`;
   const circumference = 188.5;
   const offset = circumference * (1 - (percent ?? 0) / 100);
+  const accountPaused = capabilityPayload?.accountPaused !== false;
   const grantStatus = !healthGrant ? (capabilityError || 'در حال دریافت وضعیت مجوز از سرور…')
     : device.status !== 'active' ? 'این دستگاه فعال نیست.'
+      : accountPaused && healthGrant.enabled ? 'مجوز مالک فعال است؛ توقف سراسری حساب دریافت داده را متوقف کرده است.'
       : healthGrant.enabled ? 'مجوز مالک فعال است.' : 'مجوز مالک غیرفعال است.';
-  const healthConsentCurrent = healthGrant?.consentEnabled === true && typeof healthGrant.consentVersion === 'string' && healthGrant.consentVersion === capabilityPayload?.items?.find((item) => item.capability === 'device_health')?.acceptedConsentVersion;
+  const healthConsentCurrent = device.status === 'active' && healthGrant?.consentEnabled === true &&
+    healthGrant.privacyNoticeCurrent === true && healthGrant.state === 'enabled' &&
+    typeof healthGrant.consentVersion === 'string' && healthGrant.consentVersion === healthGrant.acceptedConsentVersion;
   const consentStatus = device.status !== 'active' ? 'این دستگاه فعال نیست؛ اتصال باید دوباره برقرار شود.'
     : healthGrant?.consentEnabled && !healthConsentCurrent ? 'رضایت قبلی منقضی شده یا نسخه آن قدیمی است؛ رضایت را دوباره روی گوشی تأیید کنید.'
       : healthConsentCurrent ? 'رضایت روی گوشی نیز فعال و به‌روز است.'
@@ -367,12 +374,28 @@ function renderDetail(device, capabilityPayload = null, capabilityError = null) 
   const grantControl = owner ? (healthGrant ? `<section class="health-grant-panel"><div class="health-grant-copy"><strong>مجوز مالک برای سلامت دستگاه</strong><small>${escapeHtml(grantStatus)}</small><small>${escapeHtml(consentStatus)}</small><small>این مجوز فقط مشخصات پایه و وضعیت باتری را پوشش می‌دهد.</small></div><button id="toggle-health-grant" class="button ${healthGrant.enabled ? 'danger' : 'secondary'}" type="button" ${device.status !== 'active' ? 'disabled' : ''}>${healthGrant.enabled ? 'لغو مجوز سلامت' : 'فعال‌سازی مجوز سلامت'}</button></section>`
     : `<section class="health-grant-panel"><div class="health-grant-copy"><strong>مجوز مالک برای سلامت دستگاه</strong><small>${escapeHtml(capabilityError || grantStatus)}</small></div></section>`) : '';
   const interval = [15,30,60].includes(device.syncIntervalMinutes) ? device.syncIntervalMinutes : 15;
-  const canSyncNow = device.status === 'active' && healthGrant?.enabled === true && healthConsentCurrent;
+  const canSyncNow = device.status === 'active' && capabilityPayload?.accountPaused === false &&
+    healthGrant?.enabled === true && healthConsentCurrent;
   const syncControl = owner ? `<section class="sync-control-panel"><div class="sync-control-copy"><strong>زمان‌بندی همگام‌سازی</strong><small>فاصله ارسال خودکار اطلاعات این گوشی را انتخاب کن.</small></div><div class="sync-control-actions"><label class="sync-interval-label" for="sync-interval">فاصله همگام‌سازی</label><select id="sync-interval" ${device.status !== 'active' ? 'disabled' : ''}><option value="15" ${interval === 15 ? 'selected' : ''}>هر ۱۵ دقیقه</option><option value="30" ${interval === 30 ? 'selected' : ''}>هر ۳۰ دقیقه</option><option value="60" ${interval === 60 ? 'selected' : ''}>هر ۱ ساعت</option></select><button id="save-sync-interval" class="button secondary" type="button" ${device.status !== 'active' ? 'disabled' : ''}>ذخیره فاصله</button><button id="sync-now" class="button primary" type="button" ${canSyncNow ? '' : 'disabled'}>همگام‌سازی همین حالا</button></div><small class="sync-control-note">${canSyncNow ? 'درخواست فوری ثبت می‌شود؛ اگر اپ بسته باشد، گوشی در اولین نوبت اجرای پس‌زمینه آن را دریافت می‌کند. اندروید ممکن است زمان اجرا را به‌دلیل مدیریت باتری عقب بیندازد.' : 'برای همگام‌سازی، مجوز مالک و رضایت این دستگاه باید هر دو فعال باشند.'}</small></section>` : '';
+  const assetCodeControl = owner ? `<form id="asset-code-form" class="asset-code-form"><div><strong>کد دارایی سازمان</strong><small>کد یکتای داخلی؛ نام، شماره تماس یا اطلاعات شخصی کارمند وارد نکنید.</small></div><label for="asset-code-input">کد دارایی</label><input id="asset-code-input" name="assetCode" type="text" minlength="2" maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,31}" value="${escapeHtml(device.assetCode || '')}" placeholder="MT-001" required autocomplete="off"><button class="button secondary" type="submit">ذخیره کد</button></form>` : '';
   const statusLabel = device.status === 'active' ? 'فعال' : device.status === 'revoked' ? 'لغوشده' : 'نامشخص';
-  $('device-detail').innerHTML = `<div class="detail-heading"><div><p class="eyebrow">وضعیت فعلی گوشی</p><h3>${escapeHtml(device.label || 'گوشی شخصی')}</h3><p>${escapeHtml([device.manufacturer, device.model].filter(Boolean).join(' ') || 'مدل نامشخص')}</p></div><span class="connection ${online ? 'online' : ''}">${online ? 'آنلاین' : 'آفلاین'}</span></div><div class="battery-meter"><svg class="battery-ring" viewBox="0 0 76 76" role="img" aria-label="درصد باتری ${escapeHtml(batteryLabel)}"><circle class="battery-track" cx="38" cy="38" r="30"/><circle class="battery-progress" cx="38" cy="38" r="30" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}"/><text x="38" y="42" text-anchor="middle">${escapeHtml(batteryLabel)}</text></svg><div><span>وضعیت باتری</span><b>${chargingLabel(device.charging)}</b><small>آخرین گزارش: ${escapeHtml(formatDate(device.batteryObservedAt || device.lastSeenAt))}</small></div></div><div class="device-facts"><div><span>وضعیت دستگاه</span><strong>${statusLabel}</strong></div><div><span>نسخه برنامه</span><strong>${escapeHtml(device.appVersion || 'نامشخص')}</strong></div><div><span>نسخه اندروید</span><strong>${escapeHtml(device.androidVersion || 'نامشخص')}</strong></div><div><span>آخرین ارتباط</span><strong>${escapeHtml(formatDate(device.lastSeenAt))}</strong></div><div><span>وضعیت اتصال</span><strong>${online ? 'آنلاین' : 'آفلاین'}</strong></div><div><span>شناسه دستگاه</span><strong>${escapeHtml(device.id.slice(0, 8))}…</strong></div></div>${syncControl}${grantControl}${owner ? '<button id="revoke-device" class="button danger" type="button">لغو اتصال این گوشی</button>' : '<p class="muted">این حساب دسترسی مشاهده دارد؛ عملیات مدیریتی فقط برای مالک فعال است.</p>'}`;
-  renderCapabilitySummary(capabilityPayload ? capabilityItems : null, capabilityError);
+  $('device-detail').innerHTML = `<div class="detail-heading"><div><p class="eyebrow">وضعیت فعلی گوشی</p><h3>${escapeHtml(device.assetCode || device.label || 'گوشی سازمانی')}</h3><p>${escapeHtml([device.manufacturer, device.model].filter(Boolean).join(' ') || 'مدل نامشخص')}</p></div><span class="connection ${online ? 'online' : ''}">${online ? 'آنلاین' : 'آفلاین'}</span></div><div class="battery-meter"><svg class="battery-ring" viewBox="0 0 76 76" role="img" aria-label="درصد باتری ${escapeHtml(batteryLabel)}"><circle class="battery-track" cx="38" cy="38" r="30"/><circle class="battery-progress" cx="38" cy="38" r="30" stroke-dasharray="${circumference}" stroke-dashoffset="${offset}"/><text x="38" y="42" text-anchor="middle">${escapeHtml(batteryLabel)}</text></svg><div><span>وضعیت باتری</span><b>${chargingLabel(device.charging)}</b><small>آخرین گزارش: ${escapeHtml(formatDate(device.batteryObservedAt || device.lastSeenAt))}</small></div></div><div class="device-facts"><div><span>کد دارایی</span><strong>${escapeHtml(device.assetCode || 'ثبت نشده')}</strong></div><div><span>وضعیت دستگاه</span><strong>${statusLabel}</strong></div><div><span>نسخه برنامه</span><strong>${escapeHtml(device.appVersion || 'نامشخص')}</strong></div><div><span>نسخه اندروید</span><strong>${escapeHtml(device.androidVersion || 'نامشخص')}</strong></div><div><span>آخرین ارتباط</span><strong>${escapeHtml(formatDate(device.lastSeenAt))}</strong></div><div><span>وضعیت اتصال</span><strong>${online ? 'آنلاین' : 'آفلاین'}</strong></div><div><span>شناسه دستگاه</span><strong>${escapeHtml(device.id.slice(0, 8))}…</strong></div></div>${assetCodeControl}${syncControl}${grantControl}${owner ? '<button id="revoke-device" class="button danger" type="button">لغو اتصال این گوشی</button>' : '<p class="muted">این حساب دسترسی مشاهده دارد؛ عملیات مدیریتی فقط برای مالک فعال است.</p>'}`;
+  renderCapabilitySummary(capabilityPayload ? capabilityItems : null, capabilityError, accountPaused);
   if (!owner) return;
+  const assetCodeForm = $('asset-code-form');
+  bindAssetCodeForm(assetCodeForm, async (event) => {
+    event.preventDefault();
+    const form = $('asset-code-form');
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      await request(`/owner/devices/${encodeURIComponent(device.id)}/asset-code`, {
+        method:'PUT', body:JSON.stringify({ assetCode:$('asset-code-input').value }),
+      });
+      showToast('کد دارایی دستگاه ثبت شد.');
+      await loadDashboard();
+    } catch (error) { handleDashboardError(error); button.disabled = false; }
+  });
   $('save-sync-interval').addEventListener('click', async () => {
     const button = $('save-sync-interval'); button.disabled = true;
     try {
@@ -409,7 +432,7 @@ function renderDetail(device, capabilityPayload = null, capabilityError = null) 
     }
   });
   $('revoke-device').addEventListener('click', async () => {
-    if (!window.confirm(`اتصال «${device.label || device.model || 'این گوشی'}» لغو شود؟`)) return;
+    if (!window.confirm(`اتصال «${device.assetCode || device.label || device.model || 'این گوشی'}» لغو شود؟`)) return;
     try {
       await request(`/owner/devices/${encodeURIComponent(device.id)}/revoke`, { method:'POST' });
       showToast('اتصال گوشی لغو شد.');
@@ -419,7 +442,7 @@ function renderDetail(device, capabilityPayload = null, capabilityError = null) 
 }
 
 function renderHistory(items, device) {
-  $('history-device').textContent = device?.label || device?.model || 'دستگاه انتخاب‌شده';
+  $('history-device').textContent = device?.assetCode || device?.label || device?.model || 'دستگاه انتخاب‌شده';
   if (!items.length) {
     $('battery-history').innerHTML = '<p class="empty">هنوز تاریخچه‌ای برای این گوشی ثبت نشده است. پس از اولین همگام‌سازی نمایش داده می‌شود.</p>';
     return;
@@ -459,6 +482,7 @@ async function selectDevice(id) {
   renderDevices();
   const device = devices.find((item) => item.id === id);
   notificationCapability = null;
+  notificationAccountPaused = true;
   notificationAcceptedGrantVersion = null;
   notificationCursor = null;
   $('load-more-notifications').hidden = true;
@@ -491,7 +515,7 @@ async function selectDevice(id) {
       $('retry-notifications')?.addEventListener('click', () => loadNotifications(id).catch(handleDashboardError));
     });
   } else {
-    $('notification-device').textContent = device.label || 'دستگاه انتخاب‌شده';
+    $('notification-device').textContent = device.assetCode || device.label || 'دستگاه انتخاب‌شده';
     $('notification-history').innerHTML = '<p class="empty">مشاهده تاریخچه و مدیریت فراداده اعلان‌ها به نقش مالک محدود است. خلاصه وضعیت رضایت و مجوز این قابلیت در بخش «وضعیت مجوز و رضایت» نمایش داده می‌شود.</p>';
     ['notification-grant-toggle','save-notification-packages','filter-notifications','delete-notification-history','load-more-notifications'].forEach((id) => { if ($(id)) $(id).disabled = true; });
   }
@@ -514,7 +538,8 @@ function renderNotificationItems(items, append = false) {
 
 async function loadNotifications(id, { cursor = null, append = false } = {}) {
   if (!id) return;
-  $('notification-device').textContent = devices.find((item) => item.id === id)?.label || 'دستگاه انتخاب‌شده';
+  const selectedDevice = devices.find((item) => item.id === id);
+  $('notification-device').textContent = selectedDevice?.assetCode || selectedDevice?.label || 'دستگاه انتخاب‌شده';
   if (!append) $('notification-history').innerHTML = '<p class="empty">در حال دریافت تاریخچه اعلان‌ها…</p>';
   const params = new URLSearchParams({ limit:'25' });
   if (cursor) params.set('cursor', cursor);
@@ -522,27 +547,33 @@ async function loadNotifications(id, { cursor = null, append = false } = {}) {
   if ($('notification-package-filter').value) params.set('package', $('notification-package-filter').value);
   if ($('notification-from').value) params.set('from', new Date(`${$('notification-from').value}T00:00:00Z`).toISOString());
   if ($('notification-to').value) params.set('to', new Date(Date.parse(`${$('notification-to').value}T00:00:00Z`) + 86400000).toISOString());
-  const [allowlist, capabilities, history] = await Promise.all([
+  const [allowlist, capabilities] = await Promise.all([
     request(`/owner/devices/${encodeURIComponent(id)}/notification-apps`),
     request(`/owner/devices/${encodeURIComponent(id)}/capabilities`),
-    request(`/owner/devices/${encodeURIComponent(id)}/notification-metadata?${params}`),
   ]);
+  const history = await fetchNotificationHistory(request, `/owner/devices/${encodeURIComponent(id)}/notification-metadata?${params}`);
   if (selectedId !== id) return;
   notificationAllowlist = allowlist || { packages:[], version:0, eventCount:0 };
   notificationCapability = (capabilities.items || []).find((item) => item.capability === 'selected_notification_metadata') || null;
+  notificationAccountPaused = capabilities.accountPaused !== false;
   notificationAcceptedGrantVersion = typeof capabilities.acceptedGrantVersion === 'string' ? capabilities.acceptedGrantVersion : null;
-  $('notification-count').textContent = numberFa(notificationAllowlist.eventCount || 0);
+  const historyPresentation = getNotificationHistoryPresentation({ history, allowlist:notificationAllowlist });
+  $('notification-count').textContent = historyPresentation.eventCount == null ? '—' : numberFa(historyPresentation.eventCount);
   $('notification-app-count').textContent = numberFa((notificationAllowlist.packages || []).length);
-  $('notification-last-sync').textContent = notificationAllowlist.lastNotificationAt ? formatDate(notificationAllowlist.lastNotificationAt) : 'هنوز دریافت نشده';
+  $('notification-last-sync').textContent = !historyPresentation.authorized
+    ? 'تا فعال‌شدن رضایت و مجوز نمایش داده نمی‌شود'
+    : historyPresentation.lastNotificationAt ? formatDate(historyPresentation.lastNotificationAt) : 'هنوز دریافت نشده';
   $('notification-packages').value = (notificationAllowlist.packages || []).join('\n');
   const selectedPackage = $('notification-package-filter').value;
   $('notification-package-filter').innerHTML = '<option value="">همه برنامه‌ها</option>' + (notificationAllowlist.packages || []).map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join('');
   if ((notificationAllowlist.packages || []).includes(selectedPackage)) $('notification-package-filter').value = selectedPackage;
-  const notificationConsentCurrent = notificationCapability?.consentEnabled === true && notificationCapability.consentVersion === notificationCapability.acceptedConsentVersion;
+  const notificationConsentCurrent = isNotificationConsentCurrent(notificationCapability);
+  const notificationCapabilityActive = isNotificationCapabilityEffectivelyActive(notificationCapability, notificationAccountPaused);
   const grantState = !notificationCapability ? 'وضعیت مجوز موجود نیست'
     : !notificationCapability.enabled ? 'مجوز مالک غیرفعال است'
+      : notificationAccountPaused ? 'توقف سراسری حساب فعال است؛ دریافت داده غیرفعال است'
       : notificationCapability.consentEnabled && !notificationConsentCurrent ? 'رضایت قبلی منقضی شده یا نسخه آن قدیمی است؛ صاحب گوشی باید دوباره تأیید کند'
-        : notificationConsentCurrent && notificationCapability.osPermissionState === 'granted' ? 'مجوز مالک، رضایت به‌روز دستگاه و دسترسی اندروید فعال‌اند'
+        : notificationCapabilityActive ? 'مجوز مالک، رضایت به‌روز دستگاه و دسترسی اندروید فعال‌اند'
         : notificationCapability.consentEnabled ? 'در انتظار دسترسی اندروید'
           : 'در انتظار تأیید صاحب گوشی';
   $('notification-grant-status').textContent = grantState;
@@ -550,10 +581,14 @@ async function loadNotifications(id, { cursor = null, append = false } = {}) {
   $('notification-grant-toggle').className = `button ${notificationCapability?.enabled ? 'danger' : 'secondary'}`;
   $('notification-grant-toggle').disabled = !notificationCapability || devices.find((item) => item.id === id)?.status !== 'active';
   $('save-notification-packages').disabled = !notificationCapability || devices.find((item) => item.id === id)?.status !== 'active';
-  $('filter-notifications').disabled = !notificationCapability;
+  $('filter-notifications').disabled = !notificationCapability || !historyPresentation.authorized;
   $('delete-notification-history').disabled = !notificationCapability;
-  renderNotificationItems(history.items || [], append);
-  notificationCursor = history.nextCursor || null;
+  if (historyPresentation.authorized) {
+    renderNotificationItems(historyPresentation.items, append);
+  } else {
+    $('notification-history').innerHTML = '<p class="empty">تاریخچه و خلاصه اعلان‌ها تا فعال بودن مجوز مالک، رضایت دستگاه، دسترسی اعلان Android و اطلاعیه جاری نمایش داده نمی‌شود. مالک همچنان می‌تواند مجوز را دوباره فعال کند یا تاریخچه نگهداری‌شده را حذف کند.</p>';
+  }
+  notificationCursor = historyPresentation.nextCursor;
   $('load-more-notifications').hidden = !notificationCursor;
   $('load-more-notifications').disabled = false;
 }
@@ -574,7 +609,7 @@ function renderSecurityEvents(items, append = false) {
   const rows = items.map((event) => {
     const safe = getSecurityEventDisplay(event);
     const device = event.targetType === 'device' ? devices.find((item) => item.id === event.targetId) : null;
-    const deviceLabel = device?.label || (safe.deviceId ? `${safe.deviceId}…` : 'حساب');
+    const deviceLabel = device?.assetCode || device?.label || (safe.deviceId ? `${safe.deviceId}…` : 'حساب');
     return `<article class="security-event"><div><strong>${escapeHtml(safe.title)}</strong><small>${escapeHtml(deviceLabel)} · ${escapeHtml(safe.actorRole)} · ${escapeHtml(safe.outcome)}</small></div><time>${escapeHtml(formatDate(safe.occurredAt))}</time></article>`;
   }).join('');
   if (append) target.insertAdjacentHTML('beforeend', rows);
@@ -640,7 +675,7 @@ async function loadDashboard() {
     }
     const deviceFilter = $('security-event-device');
     const priorFilter = deviceFilter.value;
-    deviceFilter.innerHTML = '<option value="">همه دستگاه‌ها</option>' + devices.map((device) => `<option value="${escapeHtml(device.id)}">${escapeHtml(device.label || device.model || device.id.slice(0, 8))}</option>`).join('');
+    deviceFilter.innerHTML = '<option value="">همه دستگاه‌ها</option>' + devices.map((device) => `<option value="${escapeHtml(device.id)}">${escapeHtml(device.assetCode || device.label || device.model || device.id.slice(0, 8))}</option>`).join('');
     deviceFilter.value = devices.some((device) => device.id === priorFilter) ? priorFilter : '';
     if (selectedId && !devices.some((device) => device.id === selectedId)) selectedId = null;
     if (!selectedId) selectedId = devices[0]?.id || null;
@@ -710,7 +745,7 @@ $('save-notification-packages').addEventListener('click', async () => {
   if (packages.length > 20) { showToast('حداکثر ۲۰ برنامه قابل انتخاب است.'); return; }
   const button = $('save-notification-packages'); button.disabled = true;
   try {
-    await request(`/owner/devices/${encodeURIComponent(selectedId)}/notification-apps`, { method:'PUT', body:JSON.stringify({ packages, expectedVersion:notificationAllowlist.version || 0, grantVersion:'notification-metadata-v1' }) });
+    await request(`/owner/devices/${encodeURIComponent(selectedId)}/notification-apps`, { method:'PUT', body:JSON.stringify({ packages, expectedVersion:notificationAllowlist.version || 0, grantVersion:'notification-metadata-v2' }) });
     showToast('فهرست برنامه‌های مجاز ذخیره شد.');
     await loadNotifications(selectedId);
   } catch (error) { handleDashboardError(error); }

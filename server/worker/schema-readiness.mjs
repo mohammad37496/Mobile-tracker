@@ -43,6 +43,8 @@ export const WORKER_SCHEMA_REQUIRED_MIGRATIONS = Object.freeze([
   '0014_notification_metadata_lifecycle.sql',
   '0015_device_privacy_notice_receipts.sql',
   '0016_account_member_credentials.sql',
+  '0017_device_asset_codes.sql',
+  '0018_notification_metadata_approval_policy.sql',
 ]);
 
 export async function isWorkerSchemaReady(repository) {
@@ -55,7 +57,10 @@ export async function isWorkerSchemaReady(repository) {
   const migrationChecks = WORKER_SCHEMA_REQUIRED_MIGRATIONS
     .map((version) => `EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='${version}')`)
     .join(' AND ');
-  const latest = await repository.pool.query(`SELECT ${migrationChecks} AND to_regclass('devicecontrol.account_member_credentials') IS NOT NULL AS latest_migration_applied`);
+  const latest = await repository.pool.query(`SELECT ${migrationChecks}
+    AND to_regclass('devicecontrol.account_member_credentials') IS NOT NULL
+    AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='devicecontrol' AND table_name='devices' AND column_name='asset_code')
+    AS latest_migration_applied`);
   return latest.rows[0]?.latest_migration_applied === true;
 }
 

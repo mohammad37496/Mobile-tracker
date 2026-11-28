@@ -6,10 +6,10 @@ const entries = [
   fileURLToPath(new URL('../http/server.mjs', import.meta.url)),
   fileURLToPath(new URL('./data-request-worker.mjs', import.meta.url)),
 ];
-const OWNER_AUTH_ENV = [
+const OWNER_SECRET_ENV = [
   'OWNER_USERNAME', 'OWNER_PASSWORD_HASH', 'OWNER_USER_ID', 'OWNER_ACCOUNT_ID',
   'AUTH_JWT_SECRET', 'AUTH_JWT_ISSUER', 'AUTH_JWT_AUDIENCE', 'AUTH_JWT_MAX_TTL_SECONDS',
-  'WEB_ORIGIN', 'DEVICE_CONSENT_VERSION', 'OWNER_GRANT_VERSION',
+  'WEB_ORIGIN',
 ];
 const OBJECT_STORAGE_ENV = [
   'OBJECT_STORAGE_ENDPOINT', 'OBJECT_STORAGE_BUCKET', 'OBJECT_STORAGE_REGION',
@@ -31,7 +31,7 @@ export function createApiChildEnv(source = process.env) {
 }
 
 export function createWorkerChildEnv(source = process.env) {
-  return withoutKeys(source, OWNER_AUTH_ENV.concat(FIREBASE_SERVER_ENV));
+  return withoutKeys(source, OWNER_SECRET_ENV.concat(FIREBASE_SERVER_ENV));
 }
 
 export async function superviseChildren({

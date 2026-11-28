@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createApiServer, policyHttpStatus, shutdownApiServer } from './server.mjs';
+import { API_SCHEMA_REQUIRED_RELATIONS, createApiServer, policyHttpStatus, shutdownApiServer } from './server.mjs';
 import { PolicyError } from '../core/capability-policy.mjs';
 import { hashOwnerPassword, issueOwnerSession } from './owner-password-auth.mjs';
 import { WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from '../worker/schema-readiness.mjs';
@@ -30,7 +30,11 @@ test('OpenAPI documents current device, heartbeat and browser-session responses 
   assert.match(operation('/auth/device/login', 'post'), /required: \[username, password, installationId, deviceInfo, privacyNoticeVersion, privacyNoticeAcceptedAt\]/);
   assert.match(operation('/devices/me/capabilities/{capability}/consent', 'put'), /Enabling requires a current device privacy notice receipt/);
   assert.match(operation('/devices/me/notification-apps', 'get'), /owner-selected notification source app allowlist/);
-  assert.match(operation('/devices/me/notification-metadata', 'post'), /current privacy notice receipt is checked again inside the PostgreSQL transaction/);
+  assert.match(operation('/devices/me/notification-metadata', 'post'), /current privacy notice receipt, owner-grant disclosure version and notification-consent disclosure version are checked again inside the PostgreSQL transaction/);
+  assert.match(operation('/devices/me/notification-metadata', 'post'), /stale versions return notification_capability_disabled/);
+  assert.match(operation('/auth/login', 'post'), /New member login is blocked after an account deletion request/);
+  assert.match(operation('/auth/session', 'get'), /pending account-deletion request/);
+  assert.match(operation('/owner/devices/{deviceId}/capabilities', 'get'), /accountPaused/);
   assert.match(contract, /deviceInfo: \{ \$ref: '#\/components\/schemas\/DeviceInfo' \}/);
   assert.match(contract, /enum: \[device_health, selected_notification_metadata\]/);
   for (const disabledPath of ['/devices/me/location', '/devices/me/files/intents', '/devices/me/installed-apps', '/owner/devices/{deviceId}/location', '/owner/devices/{deviceId}/files']) {
@@ -94,12 +98,13 @@ test('health endpoint is available without exposing database identity or secrets
 });
 
 test('public privacy notice version endpoint is available before device authentication and honors configuration',async()=>{
-  const server=createApiServer({env:{DEVICE_PRIVACY_NOTICE_VERSION:'privacy-notice-v3'},repository:{consumeAtomically:async()=>({allowed:true,remaining:19,retryAfterSeconds:60})}});
+  const disclosureEnv={DEVICE_PRIVACY_CONTROLLER_NAME:'Example Company',DEVICE_PRIVACY_CONTACT:'privacy@example.invalid',DEVICE_DATA_PROCESSOR_NAME:'Example Processor',DEVICE_DATA_REGION:'Iran',DEVICE_BACKUP_RETENTION:'30 days',DEVICE_AUDIT_RETENTION:'90 days'};
+  const server=createApiServer({env:{...disclosureEnv,DEVICE_PRIVACY_NOTICE_VERSION:'privacy-notice-v3',DEVICE_NOTIFICATION_APPROVED_PACKAGES:'com.example.workportal,com.whatsapp,invalid'},repository:{consumeAtomically:async()=>({allowed:true,remaining:19,retryAfterSeconds:60})}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try{
     const response=await fetch(`http://127.0.0.1:${server.address().port}/v1/privacy-notice`);
     assert.equal(response.status,200);
-    assert.deepEqual(await response.json(),{requiredVersion:'privacy-notice-v3'});
+    assert.deepEqual(await response.json(),{requiredVersion:'privacy-notice-v3',disclosure:{controllerName:'Example Company',privacyContact:'privacy@example.invalid',dataProcessorName:'Example Processor',dataRegion:'Iran',backupRetention:'30 days',auditRetention:'90 days',configured:true},approvedNotificationPackages:['com.example.workportal']});
     assert.equal(response.headers.get('cache-control'),'no-store');
   }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
@@ -129,11 +134,15 @@ test('readiness classifies an incomplete PostgreSQL schema as migrations pending
     assert.deepEqual(await response.json(),{status:'not_ready',error:'schema_migrations_pending'});
   }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
-test('API readiness fails closed for each worker-required relation and each required migration marker',async()=>{
+test('API readiness fails closed for each API-required relation and each required migration marker',async()=>{
   assert.equal(WORKER_SCHEMA_REQUIRED_RELATIONS.length,25);
   assert.equal(new Set(WORKER_SCHEMA_REQUIRED_RELATIONS).size,25);
+  assert.equal(API_SCHEMA_REQUIRED_RELATIONS.length,26);
+  assert.equal(new Set(API_SCHEMA_REQUIRED_RELATIONS).size,26);
+  assert.ok(API_SCHEMA_REQUIRED_RELATIONS.includes('devicecontrol.device_push_tokens'));
   const missingChecks=[
-    ...WORKER_SCHEMA_REQUIRED_RELATIONS.map((relation)=>({label:relation,sql:`to_regclass('${relation}') IS NOT NULL`})),
+    ...API_SCHEMA_REQUIRED_RELATIONS.map((relation)=>({label:relation,sql:`to_regclass('${relation}') IS NOT NULL`})),
+    {label:'devicecontrol.devices.asset_code',sql:"table_schema='devicecontrol' AND table_name='devices' AND column_name='asset_code'"},
     ...WORKER_SCHEMA_REQUIRED_MIGRATIONS
       .map((version)=>({label:`migration ${version}`,sql:`version='${version}'` })),
   ];
@@ -142,7 +151,7 @@ test('API readiness fails closed for each worker-required relation and each requ
   const repository={pool:{query:async(sql)=>{
     queryCount+=1;
     if(queryCount===1)return {rows:[{migration_table_exists:true}]};
-    assert.ok(missingChecks.every(({sql:check})=>sql.includes(check)), 'API readiness SQL must cover the exact worker relation inventory and migration ledger markers');
+    assert.ok(missingChecks.every(({sql:check})=>sql.includes(check)), 'API readiness SQL must cover the exact API relation inventory and migration ledger markers');
     return {rows:[{schema_ready:!missingCheck || !sql.includes(missingCheck.sql)}]};
   }}};
   const server=createApiServer({repository});
@@ -162,7 +171,9 @@ test('readiness requires valid private owner authentication config and an active
   const accountId='123e4567-e89b-42d3-a456-426614174001';
   const validEnv={NODE_ENV:'production',OWNER_USERNAME:'private-owner',OWNER_USER_ID:'owner-1',OWNER_ACCOUNT_ID:accountId,
     OWNER_PASSWORD_HASH:hashOwnerPassword('correct horse battery staple'),AUTH_JWT_SECRET:'test-owner-jwt-secret-with-at-least-thirty-two-characters',
-    AUTH_JWT_ISSUER:'mobile-tracker',AUTH_JWT_AUDIENCE:'mobile-tracker-api',AUTH_JWT_MAX_TTL_SECONDS:'900',WEB_ORIGIN:'https://tracker.example.com'};
+    AUTH_JWT_ISSUER:'mobile-tracker',AUTH_JWT_AUDIENCE:'mobile-tracker-api',AUTH_JWT_MAX_TTL_SECONDS:'900',WEB_ORIGIN:'https://tracker.example.com',
+    DEVICE_PRIVACY_CONTROLLER_NAME:'Example Company',DEVICE_PRIVACY_CONTACT:'privacy@example.invalid',DEVICE_DATA_PROCESSOR_NAME:'Example Processor',
+    DEVICE_DATA_REGION:'Iran',DEVICE_BACKUP_RETENTION:'30 days',DEVICE_AUDIT_RETENTION:'90 days'};
   const start=async(env,membershipActive)=>{
     let queryCount=0;
     const repository={pool:{query:async()=>({rows:[queryCount++===0?{migration_table_exists:true}:{schema_ready:true}]})},isActiveAccountMember:async(input)=>{

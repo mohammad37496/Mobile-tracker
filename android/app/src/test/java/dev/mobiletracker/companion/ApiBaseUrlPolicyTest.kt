@@ -11,6 +11,11 @@ class ApiBaseUrlPolicyTest {
     }
 
     @Test
+    fun packagedApplicationAlwaysHasAValidApiEndpoint() {
+        assertEquals(BuildConfig.API_BASE_URL, ApiBaseUrlPolicy.normalize(BuildConfig.API_BASE_URL))
+    }
+
+    @Test
     fun rejectsMissingEndpointAndNonHttpsSchemes() {
         assertThrows(IllegalArgumentException::class.java) { ApiBaseUrlPolicy.normalize("") }
         assertThrows(IllegalArgumentException::class.java) { ApiBaseUrlPolicy.normalize("http://api.example.test") }

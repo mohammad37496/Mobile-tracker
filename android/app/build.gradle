@@ -1,7 +1,10 @@
 apply plugin: 'com.android.application'
 apply plugin: 'com.google.gms.google-services'
 
-def configuredApiBaseUrl = providers.gradleProperty('mobileTrackerApiBaseUrl').orElse('').get()
+def configuredApiBaseUrl = providers.gradleProperty('mobileTrackerApiBaseUrl')
+    .orElse(providers.environmentVariable('MOBILETRACKER_API_BASE_URL'))
+    // A non-routable reserved placeholder prevents Debug builds from silently targeting production.
+    .orElse('https://staging.invalid/v1').get()
 def escapedApiBaseUrl = configuredApiBaseUrl.replace('\\', '\\\\').replace('"', '\\"')
 def releaseStoreFile = providers.gradleProperty('mobileTrackerReleaseStoreFile')
     .orElse(providers.environmentVariable('MOBILETRACKER_RELEASE_STORE_FILE')).orNull
@@ -61,7 +64,7 @@ tasks.register('validateMobileTrackerReleaseConfiguration') {
         def validApi = false
         try {
             def uri = new URI(configuredApiBaseUrl.trim().replaceAll('/+$', ''))
-            validApi = uri.scheme?.equalsIgnoreCase('https') && uri.host && !uri.userInfo && !uri.query && !uri.fragment && uri.path.endsWith('/v1')
+            validApi = uri.scheme?.equalsIgnoreCase('https') && uri.host && !uri.host.toLowerCase().endsWith('.invalid') && !uri.userInfo && !uri.query && !uri.fragment && uri.path.endsWith('/v1')
         } catch (Exception ignored) {
             validApi = false
         }
@@ -72,7 +75,26 @@ tasks.register('validateMobileTrackerReleaseConfiguration') {
     }
 }
 
+tasks.register('validateMobileTrackerApiBaseUrl') {
+    doLast {
+        def validApi = false
+        try {
+            def uri = new URI(configuredApiBaseUrl.trim().replaceAll('/+$', ''))
+            validApi = uri.scheme?.equalsIgnoreCase('https') && uri.host && !uri.userInfo &&
+                !uri.query && !uri.fragment && uri.path.replaceAll('/+$', '').endsWith('/v1')
+        } catch (Exception ignored) {
+            validApi = false
+        }
+        if (!validApi) {
+            throw new GradleException('Android build blocked; configure mobileTrackerApiBaseUrl as an HTTPS /v1 URL.')
+        }
+    }
+}
+
 tasks.configureEach { task ->
+    if (task.name == 'preDebugBuild' || task.name == 'preReleaseBuild') {
+        task.dependsOn(tasks.named('validateMobileTrackerApiBaseUrl'))
+    }
     if (task.name == 'preReleaseBuild') task.dependsOn(tasks.named('validateMobileTrackerReleaseConfiguration'))
 }
 

@@ -26,7 +26,7 @@ paths:
     get:
       tags: [Authentication]
       summary: Read the current privacy notice version before device sign-in
-      description: Public, non-sensitive version discovery so the Android app can verify the required notice before showing login or collecting credentials. The disclosure text is bundled in the Android build; a version mismatch blocks sign-in until the app is updated.
+      description: Public, non-sensitive discovery before showing login or collecting credentials. It returns the required notice version, configured controller/processor/retention disclosure and exact organization-reviewed notification package IDs. An empty approved package list disables notification metadata collection. A version mismatch blocks sign-in until the app is updated.
       security: []
       responses:
         '200':
@@ -38,14 +38,31 @@ paths:
                 additionalProperties: false
                 properties:
                   requiredVersion: { type: string, minLength: 1, maxLength: 32 }
-                required: [requiredVersion]
+                  disclosure:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      controllerName: { type: [string, 'null'], maxLength: 120 }
+                      privacyContact: { type: [string, 'null'], maxLength: 160 }
+                      dataProcessorName: { type: [string, 'null'], maxLength: 120 }
+                      dataRegion: { type: [string, 'null'], maxLength: 120 }
+                      backupRetention: { type: [string, 'null'], maxLength: 160 }
+                      auditRetention: { type: [string, 'null'], maxLength: 160 }
+                      configured: { type: boolean }
+                    required: [controllerName, privacyContact, dataProcessorName, dataRegion, backupRetention, auditRetention, configured]
+                  approvedNotificationPackages:
+                    type: array
+                    maxItems: 100
+                    uniqueItems: true
+                    items: { type: string, pattern: '^(?:[A-Za-z_][A-Za-z0-9_]*[.])+[A-Za-z_][A-Za-z0-9_]*$' }
+                required: [requiredVersion, disclosure, approvedNotificationPackages]
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /auth/login:
     post:
       tags: [Authentication]
       summary: Authenticate the configured owner or a provisioned account admin/reader
-      description: The configured owner credentials retain precedence. Otherwise authenticates an active admin/reader membership credential scoped to OWNER_ACCOUNT_ID. Member passwords are stored only as scrypt hashes. Returns the actual membership role in the JWT and response; production requests must use the exact configured dashboard origin.
+      description: The configured owner credentials retain precedence. Otherwise authenticates an active admin/reader membership credential scoped to OWNER_ACCOUNT_ID. Member passwords are stored only as scrypt hashes. New member login is blocked after an account deletion request; existing admin/reader sessions are also invalidated, while the owner session remains available to inspect deletion progress. Returns the actual membership role in the JWT and response; production requests must use the exact configured dashboard origin.
       security: []
       requestBody:
         required: true
@@ -73,7 +90,8 @@ paths:
   /auth/session:
     get:
       tags: [Authentication]
-      summary: Validate the current browser owner session
+      summary: Validate the current browser owner or account-member session
+      description: Member sessions fail closed after credential-version changes, membership revocation or a pending account-deletion request. The owner session may remain active to inspect deletion progress until final deletion.
       responses:
         '200': { description: Active owner session, content: { application/json: { schema: { type: object, properties: { authenticated: { type: boolean, const: true }, role: { type: string, enum: [owner, admin, reader] } }, required: [authenticated, role] } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -236,7 +254,7 @@ paths:
     get:
       tags: [Device]
       summary: Read the required privacy notice version and this device's acceptance receipt
-      description: Returns the configured DEVICE_PRIVACY_NOTICE_VERSION (default privacy-notice-v2) and the receipt for the authenticated active device. Ingestion remains blocked until acceptedVersion matches requiredVersion.
+      description: Returns the configured DEVICE_PRIVACY_NOTICE_VERSION (default privacy-notice-v3) and the receipt for the authenticated active device. Ingestion remains blocked until acceptedVersion matches requiredVersion.
       security: [{ deviceAccessToken: [] }]
       responses:
         '200':
@@ -295,7 +313,7 @@ paths:
     post:
       tags: [Device, Capabilities]
       summary: Submit metadata for notifications from owner-selected apps
-      description: Accepts app identity, category, timestamps and opaque notification-key hashes only. Notification title, body, people and raw content are rejected. The current privacy notice receipt is checked again inside the PostgreSQL transaction before any event is stored.
+      description: Accepts app identity, category, timestamps and opaque notification-key hashes only. Notification title, body, people and raw content are rejected. The current privacy notice receipt, owner-grant disclosure version and notification-consent disclosure version are checked again inside the PostgreSQL transaction before any event is stored.
       security: [{ deviceAccessToken: [] }]
       requestBody:
         required: true
@@ -313,7 +331,7 @@ paths:
               required: [events]
       responses:
         '202': { description: Notification metadata accepted or deduplicated }
-        '403': { description: Current privacy notice, owner grant, device consent, Android notification access or active account collection is required }
+        '403': { description: Current privacy notice, owner-grant disclosure version, notification-consent disclosure version, device consent, Android notification access or active account collection is required; stale versions return notification_capability_disabled }
         '409': { description: Notification sequence is stale }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '422': { $ref: '#/components/responses/InvalidRequest' }
@@ -368,12 +386,14 @@ paths:
                 properties:
                   accountPaused: { type: boolean, description: Account-wide collection pause; clients must not collect or transmit while true }
                   acceptedConsentVersion: { type: string, minLength: 1, maxLength: 32, description: Current server-side device-consent disclosure version to submit when the device owner explicitly opts in }
+                  acceptedNotificationConsentVersion: { type: string, minLength: 1, maxLength: 32, description: Current server-side selected-notification-metadata consent disclosure version }
+                  approvedNotificationPackages: { type: array, maxItems: 100, uniqueItems: true, items: { type: string, pattern: '^(?:[A-Za-z_][A-Za-z0-9_]*[.])+[A-Za-z_][A-Za-z0-9_]*$' }, description: Exact organization-reviewed package IDs; empty means notification metadata collection is disabled }
                   syncIntervalMinutes: { type: integer, enum: [15, 30, 60], description: Owner-selected background heartbeat interval; Android may defer execution under Doze and OEM battery policy }
                   syncRequestedAt: { type: [string, 'null'], format: date-time, description: Latest owner manual-sync request; device clients compare it with their last successful sync and schedule an immediate local job when they next run }
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/CapabilityState' }
-                required: [accountPaused, acceptedConsentVersion, syncIntervalMinutes, syncRequestedAt, items]
+                required: [accountPaused, acceptedConsentVersion, acceptedNotificationConsentVersion, approvedNotificationPackages, syncIntervalMinutes, syncRequestedAt, items]
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
@@ -583,7 +603,7 @@ paths:
                   maxItems: 20
                   items: { type: string, pattern: '^(?:[A-Za-z_][A-Za-z0-9_]*\.)+[A-Za-z_][A-Za-z0-9_]*$' }
                 expectedVersion: { type: integer, minimum: 0 }
-                grantVersion: { type: string, const: notification-metadata-v1 }
+                grantVersion: { type: string, const: notification-metadata-v2 }
               required: [packages, expectedVersion, grantVersion]
       responses:
         '200':
@@ -894,10 +914,50 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
         '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/asset-code:
+    put:
+      tags: [Owner]
+      summary: Assign a unique organization asset code to an owned device
+      description: Asset codes are uppercase ASCII identifiers of 2–32 characters, unique within the account. They must not contain employee names, phone numbers or other personal data. Only the owner may change them; each update is audited.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                assetCode: { type: string, minLength: 2, maxLength: 32, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$' }
+              required: [assetCode]
+      responses:
+        '200':
+          description: Asset code assigned
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  assetCode: { type: string, minLength: 2, maxLength: 32, pattern: '^[A-Z0-9][A-Z0-9_-]{1,31}$' }
+                required: [assetCode]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '404': { description: Device not found in this account }
+        '409': { description: Asset code is already assigned in this account }
+        '422': { description: Asset code is invalid }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
   /owner/devices/{deviceId}/capabilities:
     get:
       tags: [Owner, Capabilities]
-      summary: Read the owner grants and device consent state for an owned device
+      summary: Read the owner grants, device consent and account collection state for an owned device
       security: [{ accessToken: [] }, { sessionCookie: [] }]
       parameters:
         - in: path
@@ -906,7 +966,7 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200':
-          description: Current owner grant and device consent states, including the accepted consent version for each capability so clients can identify stale receipts.
+          description: Current owner grant and device consent states, including the accepted consent version for each capability so clients can identify stale receipts. `accountPaused` is true when collection is globally paused, the account is inactive, or deletion has been requested; clients must not present any capability as effective while it is true.
           content:
             application/json:
               schema:
@@ -916,7 +976,8 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/OwnerCapabilityState' }
                   acceptedGrantVersion: { type: string, minLength: 1, description: Current disclosure version required when the owner enables a capability grant. }
-                required: [items, acceptedGrantVersion]
+                  accountPaused: { type: boolean }
+                required: [items, acceptedGrantVersion, accountPaused]
         '403': { description: Owner/admin/reader role required }
         '404': { description: Device not found in this account }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1219,6 +1280,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         label: { type: string, maxLength: 80 }
+        assetCode: { type: [string, 'null'], minLength: 2, maxLength: 32, pattern: '^[A-Z0-9][A-Z0-9_-]{1,31}$' }
         manufacturer: { type: [string, 'null'], maxLength: 80 }
         model: { type: [string, 'null'], maxLength: 120 }
         androidVersion: { type: [string, 'null'], maxLength: 40 }
@@ -1256,10 +1318,8 @@ components:
         observedAt: { type: string, format: date-time }
         batteryPercent: { type: integer, minimum: 0, maximum: 100 }
         charging: { type: boolean }
-        networkTransport: { type: string, enum: [wifi, cellular, ethernet, offline, other, unknown] }
-        appHealth: { type: string, enum: [healthy, degraded, needs_attention, unknown] }
         deviceInfo: { $ref: '#/components/schemas/DeviceInfo' }
-      required: [requestId, sequence, observedAt, networkTransport, appHealth]
+      required: [requestId, sequence, observedAt]
     CapabilityState:
       type: object
       additionalProperties: false
@@ -1267,8 +1327,11 @@ components:
         capability: { $ref: '#/components/schemas/Capability' }
         enabled: { type: boolean }
         consentVersion: { type: [string, 'null'] }
+        acceptedConsentVersion: { type: string, minLength: 1, description: Current server-accepted consent version for this capability. Clients must treat the receipt as expired and stop collection unless consentVersion exactly equals this value. }
+        consentCurrent: { type: boolean }
+        privacyNoticeCurrent: { type: boolean }
         osPermissionState: { type: string, enum: [granted, denied, not_required, unknown] }
-        state: { type: string, enum: [disabled, pending_permission, enabled, permission_denied, paused, revoked] }
+        state: { type: string, enum: [disabled, pending_permission, enabled, permission_denied, paused, revoked, expired] }
         ownerGrantEnabled: { type: boolean }
         deviceConsentEnabled: { type: boolean }
         grantVersion: { type: integer, minimum: 0 }
@@ -1276,7 +1339,7 @@ components:
         version: { type: integer, minimum: 0 }
         userActionAt: { type: [string, 'null'], format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
-      required: [capability, enabled, osPermissionState, state, ownerGrantEnabled, version]
+      required: [capability, enabled, consentVersion, acceptedConsentVersion, consentCurrent, privacyNoticeCurrent, osPermissionState, state, ownerGrantEnabled, version]
     OwnerCapabilityState:
       type: object
       additionalProperties: false
@@ -1288,6 +1351,9 @@ components:
         consentVersion: { type: [string, 'null'] }
         acceptedConsentVersion: { type: string, minLength: 1, description: Current server-accepted device consent disclosure version for this capability. A receipt is current only when consentEnabled is true and consentVersion equals this value. }
         consentEnabled: { type: boolean }
+        consentCurrent: { type: boolean, description: True only when the stored consent version matches the current server version. }
+        privacyNoticeCurrent: { type: boolean, description: True only when the device accepted the current privacy notice within the active notice window. }
+        state: { type: string, enum: [disabled, pending_permission, enabled, permission_denied, paused, revoked, expired] }
         stateVersion: { type: integer, minimum: 0 }
         osPermissionState: { type: string, enum: [granted, denied, not_required, unknown] }
-      required: [capability, enabled, version, acceptedConsentVersion, consentEnabled, stateVersion, osPermissionState]
+      required: [capability, enabled, version, acceptedConsentVersion, consentEnabled, consentCurrent, privacyNoticeCurrent, state, stateVersion, osPermissionState]

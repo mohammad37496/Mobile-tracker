@@ -144,9 +144,10 @@ export async function createFileUploadIntent({
 }
 
 /** Verify storage metadata server-side, then atomically consume the intent and register the file. */
-export async function completeFileUpload({ principal, fileId, repository, storage, now = Date.now() }) {
+export async function completeFileUpload({ principal, fileId, repository, storage, now = null, clock = () => now ?? Date.now() }) {
   validatePrincipal(principal);
-  if (!Number.isSafeInteger(now)) throw new PolicyError('invalid_completion_time', 'Completion time is invalid.');
+  const startedAt = now ?? clock();
+  if (!Number.isSafeInteger(startedAt)) throw new PolicyError('invalid_completion_time', 'Completion time is invalid.');
   requireMethod(repository, 'findUploadIntentForDevice', 'upload_repository_required');
   requireMethod(repository, 'completeUploadIntentAtomically', 'upload_repository_required');
   requireMethod(storage, 'inspectObject', 'upload_storage_required');
@@ -166,7 +167,7 @@ export async function completeFileUpload({ principal, fileId, repository, storag
     deviceConsentEnabled: intent.deviceConsentEnabled,
   })) throw new PolicyError('file_capability_disabled', 'Owner grant and device consent must remain active.');
   if (intent.consumedAt) throw new PolicyError('upload_intent_consumed', 'Upload intent was already consumed.');
-  if (Date.parse(intent.expiresAt) <= now) throw new PolicyError('upload_intent_expired', 'Upload intent expired.');
+  if (Date.parse(intent.expiresAt) <= startedAt) throw new PolicyError('upload_intent_expired', 'Upload intent expired.');
 
   // The adapter must inspect the stored object itself, not merely echo client
   // supplied Content-Type metadata. It computes the digest and sniffed MIME,
@@ -179,12 +180,23 @@ export async function completeFileUpload({ principal, fileId, repository, storag
     constantTimeHexEqual(object.sha256, intent.expectedSha256) &&
     object.scanStatus === 'clean' &&
     typeof object.scannerVersion === 'string' && object.scannerVersion.trim() &&
-    Number.isFinite(Date.parse(object.scannedAt)) && Date.parse(object.scannedAt) <= now;
+    Number.isFinite(Date.parse(object.scannedAt));
   if (!matches) {
     if (typeof storage.quarantineObject === 'function') {
       await storage.quarantineObject({ objectKey: intent.objectKey, reason: 'upload_metadata_mismatch' });
     }
     throw new PolicyError('upload_object_mismatch', 'Stored object failed metadata, digest or malware-scan verification.');
+  }
+
+  const completedAt = clock();
+  if (!Number.isSafeInteger(completedAt) || completedAt < startedAt) {
+    throw new PolicyError('invalid_completion_time', 'Completion time is invalid.');
+  }
+  if (Date.parse(intent.expiresAt) <= completedAt) {
+    throw new PolicyError('upload_intent_expired', 'Upload intent expired before completion could be committed.');
+  }
+  if (Date.parse(object.scannedAt) > completedAt) {
+    throw new PolicyError('upload_object_mismatch', 'Stored object scan timestamp is invalid.');
   }
 
   const result = await repository.completeUploadIntentAtomically({
@@ -202,7 +214,7 @@ export async function completeFileUpload({ principal, fileId, repository, storag
     scanStatus: object.scanStatus,
     scannerVersion: object.scannerVersion,
     scannedAt: new Date(object.scannedAt).toISOString(),
-    completedAt: new Date(now).toISOString(),
+    completedAt: new Date(completedAt).toISOString(),
   });
   if (result?.status !== 'completed') {
     if(result?.status==='paused')throw new PolicyError('account_collection_paused','Account-wide collection is paused.');

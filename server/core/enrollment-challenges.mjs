@@ -69,7 +69,7 @@ export async function redeemEnrollmentChallenge({
   consentVersion,
   privacyNoticeVersion,
   privacyNoticeAcceptedAt,
-  requiredPrivacyNoticeVersion = 'privacy-notice-v2',
+  requiredPrivacyNoticeVersion = 'privacy-notice-v3',
   repository,
   now = Date.now(),
   accessTtlMs = DEFAULT_ACCESS_TTL_MS,

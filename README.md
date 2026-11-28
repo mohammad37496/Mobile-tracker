@@ -9,7 +9,8 @@
 - اعتبارنامه اختصاصی هر دستگاه در Android Keystore و چرخش refresh token.
 - اتصال چند گوشی به یک حساب، نمایش سازنده/مدل/نسخه اندروید و برنامه، تاریخچه تغییر مشخصات پایه و لغو اتصال مستقل هر گوشی.
 - خواندن درصد باتری و وضعیت شارژ پس از فعال بودن مجوز مالک و رضایت صریح همان دستگاه.
-- اطلاعیه حریم خصوصی نسخه `privacy-notice-v2` با متن فارسی و انگلیسی متناسب با زبان دستگاه پیش از ورود؛ ثبت رسید برای همان دستگاه در Backend با زمان ثبت سمت سرور و الزام نسخه جاری در ورود، challenge و مسیرهای ingestion.
+- اطلاعیه حریم خصوصی نسخه `privacy-notice-v3` با متن فارسی و انگلیسی متناسب با زبان دستگاه پیش از ورود؛ ثبت رسید برای همان دستگاه در Backend با زمان ثبت سمت سرور و الزام نسخه جاری در ورود، challenge و مسیرهای ingestion.
+- فهرست دقیق package IDهای کاریِ بررسی‌شده را فقط در `DEVICE_NOTIFICATION_APPROVED_PACKAGES` به‌صورت comma-separated تنظیم کنید؛ مقدار خالی، package ناشناخته یا package خصوصی/پیام‌رسان/اجتماعی/بانکی/احراز هویت/سلامت را مجاز نمی‌کند. پس از تأیید این فهرست، مالک و کاربر دستگاه همچنان باید جداگانه انتخاب و رضایت دهند.
 - دریافت اختیاری و metadata-only اعلان‌ها: فقط پس از فعال‌سازی مستقل Notification Access در Android، رضایت مستقل دستگاه، انتخاب دستی حداکثر ۲۰ برنامه در گوشی و allowlist مستقل مالک؛ فقط نام بسته/برچسب برنامه، دسته‌بندی، زمان، hash کلید مبهم و وضعیت active/removed. عنوان، متن، نام فرستنده، extras، تصویر و پیوست اعلان خوانده یا ذخیره نمی‌شوند.
 - تنظیم فاصله همگام‌سازی هر دستگاه از پنل مالک (۱۵، ۳۰ یا ۶۰ دقیقه)، درخواست دستی و پشتیبانی Firebase Cloud Messaging برای ارسال فرمان data-only؛ در نبود تنظیمات Firebase، درخواست روی سرور ذخیره می‌شود تا اجرای بعدی اپ آن را دریافت کند.
 - همگام‌سازی پس‌زمینه با JobScheduler و job یک‌بارهٔ پایدارشونده در راه‌اندازی مجدد: فاصلهٔ عادی ۱۵ دقیقه و در خطاهای موقت متوالی ۳۰ و سپس حداکثر ۶۰ دقیقه؛ پس از موفقیت به ۱۵ دقیقه بازمی‌گردد. زمان اجرا ممکن است با Doze و سیاست سازنده گوشی عقب بیفتد و تضمین دقیق ۱۵ دقیقه‌ای نیست.
@@ -28,6 +29,7 @@
 | `contracts/openapi.yaml` | قرارداد API |
 | `docs/` | معماری، امنیت و راهنمای استقرار |
 | `liara.json` | تنظیمات برنامه اصلی Liara |
+| `docs/docker-deployment.md` | ساخت image، runtime، healthcheck و orchestration دستی migration |
 | `server/Dockerfile` | تصویر ترکیبی API، داشبورد و Worker |
 | `liara.worker.json` | تنظیمات قدیمی split-worker؛ در استقرار فعلی استفاده نمی‌شود |
 
@@ -55,14 +57,16 @@ cd 'D:\hirmand\my mobile tracker'
 
 برای اجرای API، فایل `.env.example` را به `.env` کپی کنید، PostgreSQL محلی را تنظیم کنید و از `server/` فرمان `npm.cmd run start` را اجرا کنید. قبل از آن باید migrationها و حساب مالک اولیه ایجاد شده باشند. رمز مالک با `npm.cmd run auth:hash-owner-password` به شکل تعاملی هش می‌شود.
 
+برای پایلوت ۱۰ گوشی سازمانی در ایران، سیاست محصول، مرز داده‌ها، چک‌لیست حقوقی و مراحل اجرا در [`docs/iran-organization-policy.md`](docs/iran-organization-policy.md) ثبت شده است. این سند جایگزین تأیید مشاور حقوقی ایران نیست.
+
 ## استقرار Liara
 
-راهنمای کامل PostgreSQL، حساب مالک، متغیرهای محیطی، اجرای migration، استقرار یک Docker App ترکیبی و اتصال دامنه در [`docs/liara-deployment.md`](docs/liara-deployment.md) آمده است.
+راهنمای ساخت و runtime محلی Docker در [`docs/docker-deployment.md`](docs/docker-deployment.md)، راهنمای Liara و gate بکاپ در [`docs/liara-deployment.md`](docs/liara-deployment.md)، و مسیر تست دستگاه/Release در [`docs/qa-plan.md`](docs/qa-plan.md) آمده است.
 
 ## حریم خصوصی
 
-این نسخه فقط `device_health` و `selected_notification_metadata` را پشتیبانی می‌کند. اعلان‌ها به‌صورت پیش‌فرض خاموش‌اند و برای هر گوشی به رضایت مستقل، Notification Access سیستم، انتخاب محلی برنامه‌ها و allowlist مالک نیاز دارند. موقعیت مکانی، inventory برنامه‌ها، فایل‌ها، مخاطبین، SMS، تماس، ضبط، محتوای خصوصی پیام/اعلان، دوربین و میکروفون خارج از scope هستند؛ مجوز Android آن‌ها درخواست نمی‌شود و مسیرهای API محصول برای آن‌ها غیرفعال‌اند. هیچ دسترسی مخفی، دور زدن مجوز Android یا اجرای پنهانی وجود ندارد.
+این نسخه فقط `device_health` و `selected_notification_metadata` را پشتیبانی می‌کند. اعلان‌ها به‌صورت پیش‌فرض خاموش‌اند و برای هر گوشی به رضایت مستقل، Notification Access سیستم، انتخاب محلی برنامه‌ها و allowlist مالک نیاز دارند. موقعیت مکانی، inventory/usage برنامه‌ها، فایل‌ها، مخاطبین، SMS، تماس، تقویم، ضبط، محتوای خصوصی پیام/اعلان، دوربین، میکروفون و Accessibility monitoring خارج از scope هستند؛ مجوز Android آن‌ها درخواست نمی‌شود و مسیرهای API محصول برای آن‌ها غیرفعال‌اند. هیچ دسترسی مخفی، دور زدن مجوز Android یا اجرای پنهانی وجود ندارد.
 
 ## وضعیت استقرار
 
-Liara App با نام `mobile-tracker` فعال است و از داخل کانتینر به PostgreSQL سرویس `theglobalinformationnetwork` متصل می‌شود. ledger تولیدی فعلاً تا migration `0013_fcm_device_tokens.sql` پیش رفته و migrationهای 0014 تا 0016 هنوز ثبت نشده‌اند؛ تصویر مستقر نیز قدیمی‌تر از readiness فعلی سورس است. پیش از اجرای migrationها باید از دیتابیس خصوصی backup معتبر تهیه شود. Docker Engine محلی موجود نیست و build باید از remote builder لیارا انجام شود. APK انتشار نیز تا ارائه keystore خصوصی موجود و تنظیم URL امن `/v1` ساخته نمی‌شود. جزئیات و شواهد در [`docs/implementation-status.md`](docs/implementation-status.md) ثبت شده‌اند.
+در ممیزی read-only مورخ 2026-11-29، Liara App با نام `mobile-tracker` فعال و PostgreSQL با وضعیت Provider برابر OK گزارش شد؛ `/healthz` پاسخ 200 ولی `/readyz` پاسخ 503 با `schema_migrations_pending` داد. endpoint زنده هنوز `privacy-notice-v2` ارائه می‌کند، درحالی‌که سورس به v3 و ۱۸ migration تا 0018 نیاز دارد. فهرست backupهای Provider خالی گزارش شد؛ بنابراین هیچ migration، تغییر env یا deploy مجاز نیست. Docker Engine در محیط محلی موجود نیست. Debug APK به‌صورت پیش‌فرض از host رزروشده و غیرقابل‌مسیریابی `staging.invalid` استفاده می‌کند؛ برای اتصال واقعی باید نشانی HTTPS staging را مالک سازمان ارائه کند. Release فقط با keystore اصلی و مجاز قابل ساخت است. جزئیات و شواهد در [`docs/implementation-status.md`](docs/implementation-status.md) ثبت شده‌اند.

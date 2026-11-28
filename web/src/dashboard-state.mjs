@@ -1,7 +1,7 @@
 export function filterDevices(devices, query = '', status = 'all') {
   const normalized = String(query).trim().toLocaleLowerCase();
   return devices.filter((device) => {
-    const matchesQuery = !normalized || `${device.label ?? device.name ?? ''} ${device.manufacturer ?? ''} ${device.model ?? ''}`.toLocaleLowerCase().includes(normalized);
+    const matchesQuery = !normalized || `${device.assetCode ?? ''} ${device.label ?? device.name ?? ''} ${device.manufacturer ?? ''} ${device.model ?? ''}`.toLocaleLowerCase().includes(normalized);
     const matchesStatus = status === 'all' || (status === 'active' ? device.status === 'active' : status === 'revoked' ? device.status === 'revoked' : true);
     return matchesQuery && matchesStatus;
   });
@@ -44,7 +44,7 @@ const CAPABILITY_LABELS = Object.freeze({
   user_selected_files: 'فایل‌های انتخاب‌شده',
 });
 
-export function getCapabilitySummary(items = []) {
+export function getCapabilitySummary(items = [], { accountPaused = false } = {}) {
   const byName = new Map((Array.isArray(items) ? items : []).map((item) => [item.capability, item]));
   return Object.entries(CAPABILITY_LABELS).map(([capability, label]) => {
     const item = byName.get(capability);
@@ -53,17 +53,18 @@ export function getCapabilitySummary(items = []) {
     }
     if (!item) return { capability, label, available: false, grant: 'در API محصول ارائه نشده', consent: 'در دسترس نیست', permission: 'در دسترس نیست', effective: 'غیرفعال / در دسترس نیست' };
     const grant = item.enabled === true ? 'مجوز مالک فعال' : 'مجوز مالک غیرفعال';
-    const consentCurrent = item.consentEnabled === true && typeof item.acceptedConsentVersion === 'string' && item.consentVersion === item.acceptedConsentVersion;
-    const consent = consentCurrent ? 'رضایت روی دستگاه فعال و به‌روز' : item.consentEnabled === true ? 'رضایت دستگاه منقضی یا قدیمی است؛ تأیید دوباره لازم است' : 'رضایت روی دستگاه غیرفعال';
+    const consentCurrent = item.consentEnabled === true && typeof item.acceptedConsentVersion === 'string' && item.consentVersion === item.acceptedConsentVersion && item.privacyNoticeCurrent === true;
+    const consent = consentCurrent ? 'رضایت روی دستگاه فعال و به‌روز' : item.consentEnabled === true ? 'رضایت یا اطلاعیه حریم خصوصی منقضی یا قدیمی است؛ تأیید دوباره لازم است' : 'رضایت روی دستگاه غیرفعال';
     const permissionRequired = capability === 'selected_notification_metadata' || capability === 'location';
     const permission = !permissionRequired
       ? 'نیازی به مجوز Android ندارد'
       : item.osPermissionState === 'granted' ? 'مجوز Android فعال'
         : item.osPermissionState === 'denied' ? 'مجوز Android رد شده'
           : 'مجوز Android هنوز تأیید نشده';
-    const effective = item.enabled === true && consentCurrent && (!permissionRequired || item.osPermissionState === 'granted')
-      ? 'فعال و آماده دریافت'
-      : 'دریافت داده غیرفعال است';
+    const otherwiseEffective = item.enabled === true && consentCurrent && (!permissionRequired || item.osPermissionState === 'granted');
+    const effective = otherwiseEffective && accountPaused
+      ? 'غیرفعال / توقف سراسری حساب'
+      : otherwiseEffective ? 'فعال و آماده دریافت' : 'دریافت داده غیرفعال است';
     return { capability, label, available: true, grant, consent, permission, effective };
   });
 }

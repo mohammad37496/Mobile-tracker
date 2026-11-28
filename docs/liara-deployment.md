@@ -16,7 +16,7 @@
 |---|---|
 | `DATABASE_URL` | آدرس اتصال PostgreSQL لیارا؛ فقط سمت سرور |
 | `DATABASE_SSL` | برای endpoint عمومی/دارای TLS: `require`؛ برای endpoint خصوصی Liara که TLS را پشتیبانی نمی‌کند: `disable` فقط همراه `DATABASE_PRIVATE_NETWORK=true` |
-| `DATABASE_PRIVATE_NETWORK` | فقط برای endpoint خصوصی واقعی که نام DNS تک‌برچسبی آن در شبکه خصوصی به IP خصوصی resolve می‌شود: `true`؛ برای endpoint عمومی تنظیم نشود |
+| `DATABASE_PRIVATE_NETWORK` | فقط برای endpoint خصوصی تک‌برچسبی که در شبکه Liara به IP خصوصی resolve می‌شود: `true`؛ runtime تمام پاسخ‌های DNS را بررسی و هر IP عمومی/غیرخصوصی را رد می‌کند؛ برای endpoint عمومی تنظیم نشود |
 | `AUTH_JWT_SECRET` | راز تصادفی حداقل ۳۲ کاراکتری |
 | `AUTH_JWT_ISSUER` | شناسه صادرکننده دلخواه و ثابت |
 | `AUTH_JWT_AUDIENCE` | شناسه API دلخواه و ثابت |
@@ -28,6 +28,14 @@
 | `OWNER_ACCOUNT_ID` | UUID حساب مالک در دیتابیس |
 | `DEVICE_CONSENT_VERSION` | `device-consent-v1` |
 | `OWNER_GRANT_VERSION` | `owner-grant-v1` |
+| `DEVICE_PRIVACY_NOTICE_VERSION` | `privacy-notice-v3` |
+| `DEVICE_PRIVACY_CONTROLLER_NAME` | نام حقوقی تأییدشده کنترل‌کننده داده؛ تا دریافت از مالک خالی بماند |
+| `DEVICE_PRIVACY_CONTACT` | کانال تماس حریم خصوصی تأییدشده؛ تا دریافت از مالک خالی بماند |
+| `DEVICE_DATA_PROCESSOR_NAME` | نام حقوقی پردازشگر تأییدشده؛ تا دریافت از مالک خالی بماند |
+| `DEVICE_DATA_REGION` | منطقه واقعی پردازش داده؛ تا تأیید زیرساخت خالی بماند |
+| `DEVICE_BACKUP_RETENTION` | مدت نگهداری backup تأییدشده توسط مالک/Provider |
+| `DEVICE_AUDIT_RETENTION` | مدت نگهداری audit تأییدشده توسط مالک |
+| `DEVICE_NOTIFICATION_APPROVED_PACKAGES` | فهرست خالی تا تأیید کتبی package IDهای کاری توسط مالک؛ مقدار نمونه وارد نکنید |
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | JSON حساب سرویس Firebase با دسترسی محدود Firebase Cloud Messaging؛ فقط secret سمت سرور |
 | `FCM_TOKEN_ENCRYPTION_KEY` | کلید تصادفی ۳۲ بایتی Base64 برای رمزنگاری AES-256-GCM توکن‌های دستگاه |
 
@@ -46,7 +54,7 @@ cd 'D:\hirmand\my mobile tracker'
 
 پس از نصب APK و ورود مجدد/اتصال دستگاه، اپ توکن FCM را با اعتبارنامه اختصاصی همان دستگاه ثبت می‌کند. سرور توکن را با AES-256-GCM رمز می‌کند و فقط هنگام درخواست «همگام‌سازی همین حالا» فرمان data-only می‌فرستد. پیام شامل اطلاعات باتری، مدل، موقعیت یا داده شخصی نیست. دریافت و اجرای پیام تضمین زمانی ندارد؛ اینترنت، Google Play Services، Doze و Force Stop می‌توانند تحویل یا اجرا را عقب بیندازند. اگر Firebase تنظیم نشده باشد، درخواست دستی همچنان به‌صورت durable روی سرور ثبت می‌شود و در اجرای بعدی JobScheduler بررسی خواهد شد.
 
-`PORT` را Liara برای برنامه روی پورت HTTP تنظیم می‌کند. در production اتصال TLS با اعتبارسنجی گواهی پیش‌فرض است. استثنا فقط برای اتصال خصوصی داخل شبکه Liara است: اگر endpoint خصوصی واقعی به IP خصوصی resolve می‌شود و خود PostgreSQL TLS را پشتیبانی نمی‌کند، `DATABASE_SSL=disable` را فقط همراه `DATABASE_PRIVATE_NETWORK=true` تنظیم کنید. برنامه این استثنا را فقط برای hostname داخلی تک‌برچسبی می‌پذیرد؛ hostname عمومی، IP مستقیم و `localhost` رد می‌شوند. از `no-verify` استفاده نکنید. هیچ‌یک از رمزها، `DATABASE_URL` یا `AUTH_JWT_SECRET` نباید در فایل‌های وب، APK یا مخزن Git قرار بگیرند.
+`PORT` را Liara برای برنامه روی پورت HTTP تنظیم می‌کند. در production اتصال TLS با اعتبارسنجی گواهی پیش‌فرض است. استثنا فقط برای اتصال خصوصی داخل شبکه Liara است: اگر endpoint خصوصی واقعی TLS را پشتیبانی نمی‌کند، `DATABASE_SSL=disable` را فقط همراه `DATABASE_PRIVATE_NETWORK=true` تنظیم کنید. کد علاوه بر الزام hostname تک‌برچسبی غیر-IP و غیر-localhost، پیش از هر اتصال DNS را resolve می‌کند و فقط وقتی اجازه اتصال می‌دهد که تمام پاسخ‌های A/AAAA در محدوده RFC1918 یا IPv6 Unique-Local باشند؛ اگر DNS خالی، ناموفق یا شامل حتی یک IP عمومی باشد، اتصال رد می‌شود. با این حال مالکیت endpoint و خصوصی‌بودن شبکه را در پنل Liara نیز تأیید کنید؛ در صورت هرگونه ابهام TLS را روشن نگه دارید. hostname عمومی، IP مستقیم و `localhost` رد می‌شوند. از `no-verify` استفاده نکنید. هیچ‌یک از رمزها، `DATABASE_URL` یا `AUTH_JWT_SECRET` نباید در فایل‌های وب، APK یا مخزن Git قرار بگیرند.
 
 ## ساخت حساب خصوصی و هش رمز
 
@@ -84,25 +92,27 @@ npm.cmd run db:migrate
 
 ## استقرار Docker
 
+در محیط محلی فعلی Docker CLI/Engine در دسترس نیست؛ بنابراین build محلی image انجام نشده است. پیکربندی و build context با آزمون `server/test/docker-context.test.mjs` و بررسی ایستای Dockerfile اعتبارسنجی می‌شوند، اما این جایگزین image build واقعی نیست. از remote build در Liara برای دور زدن این محدودیت استفاده نکنید: تا وقتی backup معتبر PostgreSQL به‌صورت provider-native در Liara Console تأیید نشده، deploy و migration production ممنوع است. برای build محلی پس از نصب Docker Engine، راهنمای [Docker](./docker-deployment.md) را ببینید.
+
 پس از اتصال App به source حاوی همین workspace و تعیین Dockerfile زیر، از ریشه پروژه deploy کنید:
 
 ```powershell
 liara deploy --path . --platform docker --app mobile-tracker --port 3000 --dockerfile server/Dockerfile
 ```
 
-Supervisor متغیرهای محرمانه ورود مالک را فقط به پردازش API و متغیرهای Object Storage را فقط به پردازش Worker می‌دهد. Worker به `OWNER_*`، `AUTH_JWT_*` یا `WEB_ORIGIN` نیاز ندارد. هر دو پردازش از `DATABASE_URL` و `DATABASE_SSL` مشترک استفاده می‌کنند. `WORKER_POLL_INTERVAL_MS` اختیاری است و پیش‌فرض آن 1500 میلی‌ثانیه است. Worker پورت عمومی جداگانه ندارد. Docker healthcheck از `/healthz` برای liveness استفاده می‌کند تا اولین استقرار پیش از migration هم قابل انجام باشد؛ پس از migration و bootstrap مالک باید `/readyz` را جداگانه با پاسخ 200 تأیید کنید. در 2026-11-28 نسخه `v17` از SHA `fcb2c2753e14016e9a51ee40c8b4d9a8e7ece9b9` با remote builder لیارا deploy شد؛ صفحات `/`، `/features`، `/help`، `/about`، `/dashboard` و assetهای محلی پاسخ 200 دارند. تا قبل از migrationهای 0014–0016، پاسخ `/readyz` عمداً 503 و Worker در وضعیت `schema_migrations_pending` می‌ماند.
+Supervisor متغیرهای محرمانه ورود مالک و JWT را فقط به پردازش API و متغیرهای Object Storage را فقط به پردازش Worker می‌دهد. Worker به نام‌کاربری/هش رمز مالک، `AUTH_JWT_*`، `WEB_ORIGIN` یا کلیدهای Firebase نیاز ندارد؛ اما نسخه‌های غیرمحرمانه `OWNER_GRANT_VERSION`، `DEVICE_CONSENT_VERSION` و `DEVICE_PRIVACY_NOTICE_VERSION` را برای فیلتر صحیح export دریافت می‌کند. هر دو پردازش از `DATABASE_URL` و `DATABASE_SSL` مشترک استفاده می‌کنند. `WORKER_POLL_INTERVAL_MS` اختیاری است و پیش‌فرض آن 1500 میلی‌ثانیه است. Worker پورت عمومی جداگانه ندارد و readiness را پیش از پردازش job به‌صورت داخلی بررسی می‌کند. Docker healthcheck از `/healthz` برای liveness استفاده می‌کند تا اولین استقرار پیش از migration هم قابل انجام باشد؛ پس از migration و bootstrap مالک باید API `/readyz` را جداگانه با پاسخ 200 تأیید کند و logهای Worker را از نظر `schema_migrations_pending` بررسی کند.
 
-پس از deploy تصویر جدید، migrationها را در کانتینر متصل به شبکه خصوصی اجرا کنید:
+**این فرمان عملیاتی است و در وضعیت فعلی مجاز به اجرا نیست.** فقط پس از درخواست صریح انتشار و تأیید backup رسمی قابل بازیابی، migrationها را در کانتینر متصل به شبکه خصوصی اجرا کنید:
 
 ```powershell
 liara app shell --app mobile-tracker --command 'node db/migrate.mjs'
 ```
 
-این فرمان را فقط پس از backup معتبر اجرا کنید. readiness نسخه فعلی تا ثبت همه ۱۶ migration از `0001` تا `0016`، وجود تمام ۲۵ رابطه موردنیاز Worker و عضویت فعال مالک 503 می‌دهد؛ پاسخ 200 تصویر قبلی را معتبر ندانید، چون ledger کامل را بررسی نمی‌کند. پس از migration، `/readyz`، ورود مالک و ورود admin/reader را آزمایش کنید. در Liara فعلاً فقط App ترکیبی `mobile-tracker` فعال است؛ `liara.worker.json` و `server/Dockerfile.worker` تنظیمات قدیمی split-worker هستند و نباید به‌عنوان برنامه دوم deploy شوند.
+سورس فعلی ۱۸ migration تا `0018_notification_metadata_approval_policy.sql` دارد و `/readyz` علاوه بر schema/ledger، disclosure کامل و تنظیمات هویت/JWT را نیز لازم می‌داند. هیچ‌یک از این migrationها در این مأموریت روی production اجرا نمی‌شوند. فهرست backup خالی یا نامشخص به معنی بسته بودن gate است. در Liara فقط App ترکیبی `mobile-tracker` فعال گزارش شده است؛ `liara.worker.json` و `server/Dockerfile.worker` تنظیمات قدیمی split-worker هستند و نباید به‌عنوان برنامه دوم deploy شوند.
 
 ## اتصال به سایت فعلی
 
-صفحات عمومی در `/`، `/features`، `/help` و `/about` و پنل خصوصی در `/dashboard` ارائه می‌شوند؛ API نیز از همان مبدأ و زیر `/v1` در دسترس است. اگر این برنامه باید زیر دامنه‌ای مانند `tracker.<your-domain>` منتشر شود، دامنه واقعی و تنظیمات سایت اصلی باید جداگانه بررسی شوند. این نام فقط مثال است و هنوز هیچ DNS/Cloudflare یا Liara custom domain پیکربندی نشده است؛ مقصد CNAME/A را فقط از پنل Liara دریافت و پس از تأیید دامنه واقعی ثبت کنید. اتصال زیرمسیر فقط پس از بررسی reverse proxy انجام شود؛ proxy باید صفحه و `/v1` را به برنامه هدایت کند و cookie path و origin را حفظ کند. هیچ تغییری در DNS یا سایت اصلی در این workspace انجام نشده است.
+صفحه معرفی عمومی در `/` و پنل خصوصی در `/dashboard` ارائه می‌شوند؛ API نیز از همان مبدأ و زیر `/v1` در دسترس است. اگر این برنامه باید زیر دامنه‌ای مانند `tracker.<your-domain>` منتشر شود، دامنه واقعی و تنظیمات سایت اصلی باید جداگانه بررسی شوند. این نام فقط مثال است و هنوز هیچ DNS/Cloudflare یا Liara custom domain پیکربندی نشده است؛ مقصد CNAME/A را فقط از پنل Liara دریافت و پس از تأیید دامنه واقعی ثبت کنید. اتصال زیرمسیر فقط پس از بررسی reverse proxy انجام شود؛ proxy باید صفحه و `/v1` را به برنامه هدایت کند و cookie path و origin را حفظ کند. هیچ تغییری در DNS یا سایت اصلی در این workspace انجام نشده است.
 
 ## بررسی بعد از استقرار
 

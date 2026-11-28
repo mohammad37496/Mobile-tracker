@@ -19,11 +19,12 @@ export function verifyOwnerPassword(password,encoded) {
   const actual=scryptSync(passwordValid?password:'',salt,KEY_LENGTH,{N:valid?N:DEFAULT_N,r:R,p:P,maxmem:128*1024*1024});
   return valid&&passwordValid&&timingSafeEqual(actual,expected);
 }
-export function issueOwnerSession({userId,accountId,role='owner',secret,issuer,audience,ttlSeconds=900,now=Math.floor(Date.now()/1000)}) {
+export function issueOwnerSession({userId,accountId,role='owner',credentialVersion,secret,issuer,audience,ttlSeconds=900,now=Math.floor(Date.now()/1000)}) {
   if(typeof secret!=='string'||secret.length<32||!issuer||!audience||!Number.isInteger(ttlSeconds)||ttlSeconds<60||ttlSeconds>3600)throw new Error('Owner login is not configured.');
   if(!['owner','admin','reader'].includes(role))throw new Error('Invalid account member role.');
+  if(role!=='owner'&&(typeof credentialVersion!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(credentialVersion)))throw new Error('Member credential version is required.');
   const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
-  const head=encode({alg:'HS256',typ:'JWT'}), body=encode({sub:userId,account_id:accountId,role,iat:now,exp:now+ttlSeconds,auth_time:now,iss:issuer,aud:audience});
+  const head=encode({alg:'HS256',typ:'JWT'}), body=encode({sub:userId,account_id:accountId,role,...(role==='owner'?{}:{credential_version:credentialVersion}),iat:now,exp:now+ttlSeconds,auth_time:now,iss:issuer,aud:audience});
   const signature=createHmac('sha256',secret).update(`${head}.${body}`).digest('base64url');
   return `${head}.${body}.${signature}`;
 }

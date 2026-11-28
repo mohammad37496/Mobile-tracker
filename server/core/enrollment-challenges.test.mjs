@@ -7,7 +7,7 @@ const hash = (value) => createHash('sha256').update(value, 'utf8').digest('hex')
 const deviceInfo = {
   manufacturer: 'Example', model: 'Device One', androidVersion: '17', androidSdk: 37, appVersion: '0.1.0',
 };
-const acceptedPrivacyNotice = (now=2000) => ({privacyNoticeVersion:'privacy-notice-v2',privacyNoticeAcceptedAt:new Date(now).toISOString()});
+const acceptedPrivacyNotice = (now=2000) => ({privacyNoticeVersion:'privacy-notice-v3',privacyNoticeAcceptedAt:new Date(now).toISOString()});
 
 class AtomicEnrollmentRepository {
   constructor() { this.challenges = new Map(); this.devices = new Map(); this.credentials = []; }
@@ -85,7 +85,7 @@ test('successful enrollment consumes challenge and creates device credentials at
   });
   assert.equal(repository.devices.get(result.deviceId).accountId, 'account-owner-1');
   assert.equal(repository.devices.get(result.deviceId).status, 'active');
-  assert.equal(repository.devices.get(result.deviceId).privacyNoticeVersion,'privacy-notice-v2');
+  assert.equal(repository.devices.get(result.deviceId).privacyNoticeVersion,'privacy-notice-v3');
   assert.equal(repository.devices.get(result.deviceId).privacyNoticeAcceptedAt,new Date(2000).toISOString());
   assert.equal(repository.credentials.length, 1);
   assert.equal(repository.credentials[0].accessTokenHash, hash(result.accessToken));

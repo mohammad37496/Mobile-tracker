@@ -30,7 +30,7 @@
 | Owner-password brute force | Scrypt hash, timing-safe comparison, generic errors and bounded PostgreSQL-backed public-route rate limits |
 | CSRF/session theft | HttpOnly SameSite session cookie, Secure in production, double-submit CSRF token, exact production origin and short-lived JWT |
 | Collection after pause/revocation | Fail closed on missing server state; re-fetch capability before collection; listener/outbox lock clears local pending metadata; PostgreSQL transactions gate heartbeat and notification ingestion |
-| False online/health claims | Online is last heartbeat within 45 minutes, not real-time; `networkTransport` and `appHealth` remain `unknown` because they are not measured |
+| False online/health claims | Online is last heartbeat within 45 minutes, not real-time; network transport and app-health telemetry are not collected or accepted |
 | Secret leakage | Keep DB/JWT/password-hash secrets server-side; never include `.env`, private signing keys, passwords or token plaintext in APK/browser assets/logs |
 | Excessive collection | Strict allowlisted device-health and notification metadata schemas; no notification content, location, app inventory, file, SMS/call, media or arbitrary event collection |
 

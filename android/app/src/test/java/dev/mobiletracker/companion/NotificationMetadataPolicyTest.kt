@@ -10,14 +10,16 @@ import java.util.concurrent.TimeUnit
 
 class NotificationMetadataPolicyTest {
     @Test fun captureRequiresExplicitConsentAccessAndAllowlistedPackage() {
-        val allowed = setOf("com.example.chat")
-        assertTrue(NotificationMetadataPolicy.shouldCapture("com.example.chat", allowed, true, true))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.chat", allowed, false, true))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.chat", allowed, true, false))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.other", allowed, true, true))
-        assertTrue(NotificationMetadataPolicy.shouldCapture("com.example.chat", allowed, true, true, setOf("com.example.chat")))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.chat", allowed, true, true, emptySet()))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.chat", allowed, true, true, setOf("com.example.other")))
+        val allowed = setOf("com.example.workportal")
+        val approved = setOf("com.example.workportal")
+        assertTrue(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "sys", true, approved))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, false, true, approved, "sys", true, approved))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, false, approved, "sys", true, approved))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.other", allowed, true, true, approved, "sys", true, approved))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, emptySet(), "sys", true, approved))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, null, true, approved))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "message", true, approved))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "sys", false, approved))
     }
 
     @Test fun categoryAndLabelAreBoundedMetadataOnly() {
@@ -47,13 +49,21 @@ class NotificationMetadataPolicyTest {
     }
 
     @Test fun manualPackageNamesMatchBackendSegmentGrammar() {
-        assertTrue(NotificationMetadataPolicy.isValidPackageName("com.example.messaging"))
-        assertTrue(NotificationMetadataPolicy.isValidPackageName("org.example_app.Client2"))
+        assertTrue(NotificationMetadataPolicy.isValidPackageName("com.example.workportal", setOf("com.example.workportal")))
+        assertFalse(NotificationMetadataPolicy.isValidPackageName("com.example.messaging", setOf("com.example.messaging")))
+        assertFalse(NotificationMetadataPolicy.isValidPackageName("com.example.workportal"))
         assertFalse(NotificationMetadataPolicy.isValidPackageName("2com.example"))
         assertFalse(NotificationMetadataPolicy.isValidPackageName("com.2example"))
         assertFalse(NotificationMetadataPolicy.isValidPackageName("com.example."))
         assertFalse(NotificationMetadataPolicy.isValidPackageName("com.example-foo"))
         assertFalse(NotificationMetadataPolicy.isValidPackageName("a".repeat(256)))
+    }
+
+    @Test fun approvedPackageSetRejectsUnknownAndPrivatePackageIds() {
+        assertEquals(setOf("com.example.workportal"), NotificationMetadataPolicy.approvedPackageSet(
+            listOf("com.example.workportal", "com.whatsapp", "com.google.android.apps.authenticator2", "invalid", "com.example.workportal"),
+        ))
+        assertTrue(NotificationMetadataPolicy.approvedPackageSet(emptyList()).isEmpty())
     }
 
     @Test fun explicitNotificationConsentWithdrawalRequiresFreshConsent() {
@@ -63,13 +73,32 @@ class NotificationMetadataPolicyTest {
         assertFalse(withdrawn.activationRequested)
     }
 
-    @Test fun notificationTransmitRequiresBothServerAndOsGates() {
-        assertTrue(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "enabled", "granted", true, true))
-        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, true, true, true, "enabled", "granted", true, true))
-        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, false, true, "enabled", "granted", true, true))
-        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "enabled", "denied", true, true))
-        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "enabled", "granted", false, true))
+    @Test fun notificationConsentWithdrawalRemainsAvailableDuringPauseAndDisclosureRotation() {
+        assertTrue(NotificationConsentReportPolicy.allows(false, true, false, "notification-metadata-v2", "notification-metadata-v2"))
+        assertTrue(NotificationConsentReportPolicy.allows(false, false, false, "notification-metadata-v0", "notification-metadata-v2"))
+        assertFalse(NotificationConsentReportPolicy.allows(true, true, true, "notification-metadata-v2", "notification-metadata-v2"))
+        assertFalse(NotificationConsentReportPolicy.allows(true, false, false, "notification-metadata-v2", "notification-metadata-v2"))
+        assertFalse(NotificationConsentReportPolicy.allows(true, false, true, "notification-metadata-v0", "notification-metadata-v2"))
     }
+
+    @Test fun expiredNotificationConsentAlsoRequiresFreshUserAction() {
+        val expired = NotificationConsentPolicy.afterConsentVersionExpiry()
+        assertFalse(expired.consentAccepted)
+        assertFalse(expired.featureEnabled)
+        assertFalse(expired.activationRequested)
+    }
+
+    @Test fun notificationTransmitRequiresBothServerAndOsGates() {
+        assertTrue(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "notification-metadata-v2", "notification-metadata-v2", "enabled", "granted", true, true))
+        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, true, true, true, "notification-metadata-v2", "notification-metadata-v2", "enabled", "granted", true, true))
+        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, false, true, "notification-metadata-v2", "notification-metadata-v2", "enabled", "granted", true, true))
+        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "notification-metadata-v2", "notification-metadata-v2", "enabled", "denied", true, true))
+        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "notification-metadata-v2", "notification-metadata-v2", "enabled", "granted", false, true))
+        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "notification-metadata-v1", "notification-metadata-v2", "enabled", "granted", true, true))
+        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, "notification-metadata-v0", "notification-metadata-v2", "enabled", "granted", true, true))
+        assertFalse(NotificationCapabilityTransmitGate.canTransmit(200, false, true, true, null, "notification-metadata-v2", "enabled", "granted", true, true))
+    }
+
 
     @Test fun pauseAndRevokeWaitForAnInFlightSendToFinishItsSerializedSection() {
         val sendEntered = CountDownLatch(1)

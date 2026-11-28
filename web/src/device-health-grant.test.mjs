@@ -7,14 +7,37 @@ test('owner grant parser selects only device health and ignores legacy capabilit
     acceptedGrantVersion: 'owner-grant-v7',
     items: [
       { capability: 'location', enabled: true, version: 8 },
-      { capability: 'device_health', enabled: true, consentEnabled: false, version: 3, osPermissionState: 'not_required' },
+      { capability: 'device_health', enabled: true, consentEnabled: false, version: 3, osPermissionState: 'not_required', consentVersion: 'device-consent-v1', acceptedConsentVersion: 'device-consent-v1', privacyNoticeCurrent: true, state: 'disabled' },
       { capability: 'user_selected_files', enabled: true, version: 4 },
     ],
   });
   assert.deepEqual(grant, {
     enabled: true, consentEnabled: false, version: 3,
     acceptedGrantVersion: 'owner-grant-v7', osPermissionState: 'not_required',
+    consentVersion: 'device-consent-v1', acceptedConsentVersion: 'device-consent-v1',
+    privacyNoticeCurrent: true, state: 'disabled',
   });
+});
+
+test('health consent parser preserves the independent device-consent and privacy-notice gates', () => {
+  const grant = parseDeviceHealthGrant({
+    acceptedGrantVersion: 'owner-grant-v1',
+    items: [{ capability:'device_health', enabled:true, version:4, consentEnabled:true,
+      consentVersion:'device-consent-v1', acceptedConsentVersion:'device-consent-v1',
+      privacyNoticeCurrent:true, state:'enabled', osPermissionState:'not_required' }],
+  });
+  assert.equal(grant.consentVersion, 'device-consent-v1');
+  assert.equal(grant.acceptedConsentVersion, 'device-consent-v1');
+  assert.equal(grant.privacyNoticeCurrent, true);
+  assert.equal(grant.state, 'enabled');
+  const stale = parseDeviceHealthGrant({
+    acceptedGrantVersion:'owner-grant-v1',
+    items:[{ capability:'device_health', enabled:true, version:4, consentEnabled:true,
+      consentVersion:'device-consent-v1', acceptedConsentVersion:'device-consent-v2',
+      privacyNoticeCurrent:false, state:'expired' }],
+  });
+  assert.equal(stale.privacyNoticeCurrent, false);
+  assert.equal(stale.state, 'expired');
 });
 
 test('owner grant update is versioned and toggles only the current device-health grant', () => {
@@ -24,6 +47,16 @@ test('owner grant update is versioned and toggles only the current device-health
   assert.deepEqual(createDeviceHealthGrantUpdate({
     enabled: true, version: 6, acceptedGrantVersion: 'owner-grant-v2',
   }), { enabled: false, expectedVersion: 6, grantVersion: 'owner-grant-v2' });
+});
+
+test('a stale owner grant version is treated as disabled so the owner can regrant', () => {
+  const grant = parseDeviceHealthGrant({
+    acceptedGrantVersion: 'owner-grant-v2',
+    items: [{ capability: 'device_health', enabled: false, version: 4, grantVersion: 'owner-grant-v1', consentEnabled: true, osPermissionState: 'not_required' }],
+  });
+  assert.equal(grant.enabled, false);
+  assert.equal(createDeviceHealthGrantUpdate(grant).enabled, true);
+  assert.equal(createDeviceHealthGrantUpdate(grant).grantVersion, 'owner-grant-v2');
 });
 
 test('owner capability updates use the accepted grant version returned by the API, including rotated versions', () => {

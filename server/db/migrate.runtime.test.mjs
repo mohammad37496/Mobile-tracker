@@ -63,15 +63,15 @@ test('runtime runner applies the checked-in migration set and skips all entries 
   await runMigrations({ ...state, directory: migrationsDirectory, write: (line) => output.push(line) });
   await runMigrations({ ...state, directory: migrationsDirectory, write: (line) => output.push(line) });
   const ledger = await state.database.query('SELECT version FROM devicecontrol.schema_migrations ORDER BY version');
-  assert.equal(ledger.rowCount, 16);
-  assert.deepEqual(ledger.rows.map((row) => row.version), Array.from({ length: 16 }, (_, index) => `${String(index + 1).padStart(4, '0')}_${[
+  assert.equal(ledger.rowCount, 18);
+  assert.deepEqual(ledger.rows.map((row) => row.version), Array.from({ length: 18 }, (_, index) => `${String(index + 1).padStart(4, '0')}_${[
     'devicecontrol_schema', 'durable_data_requests', 'validate_relations_and_queue_state', 'account_deletion_lock',
     'device_android_version', 'rate_limit_expiry_index', 'privacy_retention_indexes', 'device_health_retention',
     'account_collection_pause', 'upload_pause_generation_and_file_expiry', 'device_snapshot_metadata',
     'device_sync_controls', 'fcm_device_tokens', 'notification_metadata_lifecycle',
-    'device_privacy_notice_receipts', 'account_member_credentials',
+    'device_privacy_notice_receipts', 'account_member_credentials', 'device_asset_codes', 'notification_metadata_approval_policy',
   ][index]}.sql`));
-  assert.equal(output.filter((line) => line.startsWith('Applied ')).length, 16);
+  assert.equal(output.filter((line) => line.startsWith('Applied ')).length, 18);
 });
 
 test('checksum drift fails closed before applying later migrations', async (t) => {

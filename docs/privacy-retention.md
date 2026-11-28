@@ -9,7 +9,7 @@ The Android client sends only:
 - Enrollment and consented-heartbeat metadata: manufacturer, model, Android version/SDK and app version. Metadata is stored alongside each battery snapshot; the dashboard highlights only differences between consecutive snapshots. Both are retained with the 30-day device-health history.
 - Heartbeat metadata: request ID, monotonic sequence and observed timestamp.
 - Battery health: percentage and charging state, only while both the owner grant and device consent are active.
-- The required `networkTransport` and `appHealth` fields as fixed `unknown` values; the app does not read network state or assess application health.
+- Network transport and application-health telemetry are outside product scope: the API rejects these fields and new snapshot rows keep the legacy nullable columns NULL.
 
 For selected notifications, the Android listener may send only the selected app's package name and bounded display label, Android notification category, posted time, SHA-256 hash of the opaque notification key and active/removed state. It never reads notification extras, title, text, sender, images or attachments. Capture requires separate device consent, Notification Access, local app selection (max 20), owner allowlist and a fresh server gate. The client does not collect location, installed-app inventory, files, SMS/calls, contacts, media, microphone/camera data or arbitrary device events. It does not request permissions for excluded categories. Legacy server modules/tables may remain, but the product API route registry explicitly disables excluded collection routes.
 
@@ -33,7 +33,7 @@ For selected notifications, the Android listener may send only the selected app'
 
 ## Legacy backend boundary
 
-The existing server/schema still includes legacy location, installed-app and file-related modules. These are not part of this product's scope: Android UI actions, API client methods and location permissions have been removed, and the API route registry disables the related product routes. Do not enable them or infer that legacy schema presence means the feature is active. Notification metadata is the only notification capability exposed by the product API; it is strictly metadata-only and opt-in.
+The existing server/schema still includes legacy location, installed-app and file-related modules. These are not part of this product's scope: Android UI actions, API client methods and location permissions have been removed, and the API route registry disables the related product routes. Installed-app ingestion and read routes are explicitly unregistered. However, the current worker retention logic preserves the latest old installed-app snapshot; existing rows may remain until an owner-approved purge can be planned after a verified backup. Do not enable legacy modules or infer that schema presence means the feature is active. Notification metadata is the only notification capability exposed by the product API; it is strictly metadata-only and opt-in.
 
 ## Observability
 

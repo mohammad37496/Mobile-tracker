@@ -10,7 +10,12 @@ import java.time.Instant
 import java.util.UUID
 
 /** Durable, bounded outbox. Only allowlisted metadata fields are persisted. */
-internal class NotificationMetadataStore(context: Context) : SQLiteOpenHelper(context, "notification-metadata.db", null, 1) {
+internal class NotificationMetadataStore(context: Context) : SQLiteOpenHelper(context, "notification-metadata.db", null, 1), java.io.Closeable {
+    /** SQLiteOpenHelper exposes close(), but does not implement Closeable; Kotlin use{} requires it. */
+    override fun close() {
+        super.close()
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE sequence_state(id INTEGER PRIMARY KEY CHECK(id=1), value INTEGER NOT NULL)")
         db.execSQL("INSERT INTO sequence_state(id,value) VALUES(1,0)")
