@@ -13,6 +13,15 @@ test('Docker build context excludes Android source, local signing material and F
     .filter((line) => line && !line.startsWith('#'));
 
   for (const pattern of [
+    '.env',
+    '.env.*',
+    '**/.env',
+    '**/.env.*',
+    '**/.npmrc',
+    'analysis-output',
+    'reference',
+    '*.apk',
+    '*.aab',
     'android/',
     'gradle/',
     'web/dist/',
@@ -21,8 +30,14 @@ test('Docker build context excludes Android source, local signing material and F
     '*.jks',
     '*.keystore',
     '*.p12',
+    '*.key',
+    '*.crt',
+    '*.cer',
     '*.pfx',
     '*.pem',
+    '*.mobileprovision',
+    '*.secret',
+    '*.token',
     '*service-account*.json',
     'firebase-adminsdk*.json',
   ]) {

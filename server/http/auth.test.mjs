@@ -19,7 +19,7 @@ test('owner JWT requires signature, identity, account, role and expiry',()=>{
   assert.throws(()=>verifyOwnerToken(token(claims),{AUTH_JWT_SECRET:'short'},now),/not configured/);
 });
 test('owner JWT validates configured issuer and audience',()=>{
-  const claims={sub:'user-1',account_id:'account-1',role:'reader',exp:now+60,iss:'issuer',aud:['dashboard','api']};
+  const claims={sub:'user-1',account_id:'account-1',role:'reader',credential_version:'2026-11-28T12:00:00.000000Z',exp:now+60,iss:'issuer',aud:['dashboard','api']};
   const env={AUTH_JWT_SECRET:'test-secret-that-is-long-enough-for-hmac',AUTH_JWT_ISSUER:'issuer',AUTH_JWT_AUDIENCE:'api'};
   assert.equal(verifyOwnerToken(token(claims),env,now),null);
   assert.ok(verifyOwnerToken(token({...claims,azp:'api'}),env,now));

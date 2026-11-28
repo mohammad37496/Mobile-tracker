@@ -3,11 +3,29 @@ import { canIngestCapabilityData, PolicyError } from './capability-policy.mjs';
 const PACKAGE_RE = /^(?:[A-Za-z_][A-Za-z0-9_]*\.)+[A-Za-z_][A-Za-z0-9_]*$/;
 const EVENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const NOTIFICATION_KEY_HASH_RE = /^[0-9a-f]{64}$/i;
-const CATEGORIES = new Set(['message', 'social', 'system', 'promotion', 'other', 'unknown']);
+const CATEGORIES = new Set(['system', 'promotion', 'other']);
+const PRIVATE_PACKAGE_SEGMENTS = new Set([
+  'sms', 'mms', 'message', 'messages', 'messaging', 'chat', 'chats', 'messenger', 'whatsapp', 'telegram',
+  'signal', 'discord', 'slack', 'teams', 'wechat', 'viber', 'line', 'kakao', 'snapchat', 'instagram', 'facebook',
+  'gmail', 'gm', 'mail', 'outlook', 'authenticator', 'authy', 'duo', 'okta', 'bank', 'banking', 'wallet',
+  'finance', 'health', 'medical', 'patient', 'fitbit', 'shealth', 'mychart', 'authenticator2',
+]);
 const STATUSES = new Set(['active', 'removed']);
-export const NOTIFICATION_DISCLOSURE_VERSION = 'notification-metadata-v1';
+export const NOTIFICATION_DISCLOSURE_VERSION = 'notification-metadata-v2';
 const MAX_BATCH = 100;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function isPermittedNotificationPackage(value) {
+  return typeof value === 'string' && value.length <= 255 && PACKAGE_RE.test(value) &&
+    value.split('.').every((segment) => !PRIVATE_PACKAGE_SEGMENTS.has(segment.toLowerCase()));
+}
+
+export function parseApprovedNotificationPackages(value) {
+  const entries = Array.isArray(value) ? value : typeof value === 'string' ? value.split(',') : [];
+  if (entries.length > 100 || typeof value === 'string' && value.length > 25600) return [];
+  return [...new Set(entries.map((name) => typeof name === 'string' ? name.trim() : '')
+    .filter((name) => isPermittedNotificationPackage(name)))].sort();
+}
 
 function validatePrincipal(principal) {
   if (!principal || principal.kind !== 'device' || principal.status !== 'active' || !principal.accountId || !principal.deviceId) {
@@ -15,7 +33,7 @@ function validatePrincipal(principal) {
   }
 }
 
-export function validateNotificationMetadataBatch({ events, allowedPackages, gate, now = Date.now() }) {
+export function validateNotificationMetadataBatch({ events, allowedPackages, approvedPackages = [], gate, now = Date.now() }) {
   if (!Number.isSafeInteger(now)) throw new PolicyError('invalid_notification_time', 'Server time is invalid.');
   if (!canIngestCapabilityData({
     capability: 'selected_notification_metadata',
@@ -34,6 +52,9 @@ export function validateNotificationMetadataBatch({ events, allowedPackages, gat
       allowedPackages.some((name) => typeof name !== 'string' || !PACKAGE_RE.test(name))) {
     throw new PolicyError('notification_gate_incomplete', 'The notification grant, consent and allowlist versions are incomplete.');
   }
+  if (allowedPackages.some((name) => !isPermittedNotificationPackage(name) || !approvedPackages.includes(name))) {
+    throw new PolicyError('notification_private_app_forbidden', 'Private, messaging, social, financial, authentication and health apps are excluded.');
+  }
   const allowlist = new Set(allowedPackages);
   const seenIds = new Set();
   let previousSequence = 0;
@@ -51,7 +72,10 @@ export function validateNotificationMetadataBatch({ events, allowedPackages, gat
       throw new PolicyError('invalid_notification_sequence', 'Notification sequence must be strictly increasing within the batch.');
     }
     previousSequence = event.sequence;
-    if (typeof event.packageName !== 'string' || !PACKAGE_RE.test(event.packageName) || !allowlist.has(event.packageName)) {
+    if (!isPermittedNotificationPackage(event.packageName) || !approvedPackages.includes(event.packageName)) {
+      throw new PolicyError('notification_private_app_forbidden', 'Private, messaging, social, financial, authentication and health apps are excluded.');
+    }
+    if (!allowlist.has(event.packageName)) {
       throw new PolicyError('notification_app_not_allowed', "Notification source app is not on the owner's allowlist.");
     }
     if (typeof event.appLabel !== 'string' || !event.appLabel.trim() || event.appLabel.length > 80 || /[\u0000-\u001f\u007f]/.test(event.appLabel)) {
@@ -80,7 +104,7 @@ export function validateNotificationMetadataBatch({ events, allowedPackages, gat
 }
 
 /** The repository rechecks grants, consent, allowlist version and sequence atomically. */
-export async function ingestNotificationMetadataBatch({ principal, events, repository, now = Date.now(), requiredPrivacyNoticeVersion = 'privacy-notice-v2' }) {
+export async function ingestNotificationMetadataBatch({ principal, events, repository, approvedPackages = [], now = Date.now(), requiredPrivacyNoticeVersion = 'privacy-notice-v3', requiredOwnerGrantVersion = 'owner-grant-v1', requiredConsentVersion = NOTIFICATION_DISCLOSURE_VERSION }) {
   validatePrincipal(principal);
   if (!Number.isSafeInteger(now)) throw new PolicyError('invalid_notification_time', 'Server time is invalid.');
   if (!repository || typeof repository.getNotificationGate !== 'function' || typeof repository.ingestNotificationMetadataAtomically !== 'function') {
@@ -92,13 +116,17 @@ export async function ingestNotificationMetadataBatch({ principal, events, repos
     capability: 'selected_notification_metadata',
   });
   if(gate?.accountPaused===true)throw new PolicyError('account_collection_paused','Account-wide collection is paused.');
-  const normalized = validateNotificationMetadataBatch({ events, allowedPackages: gate?.allowedPackages, gate, now });
+  if(gate?.grantDisclosureVersion!==requiredOwnerGrantVersion||gate?.consentVersion!==requiredConsentVersion)
+    throw new PolicyError('notification_capability_disabled','The current owner grant and notification consent disclosures are required.');
+  const normalized = validateNotificationMetadataBatch({ events, allowedPackages: gate?.allowedPackages, approvedPackages, gate, now });
   return repository.ingestNotificationMetadataAtomically({
     accountId: principal.accountId,
     deviceId: principal.deviceId,
     events: normalized,
     expectedGrantVersion: gate.grantVersion,
+    expectedGrantDisclosureVersion: requiredOwnerGrantVersion,
     expectedConsentVersion: gate.consentVersion,
+    expectedAcceptedConsentVersion: requiredConsentVersion,
     expectedAllowlistVersion: gate.allowlistVersion,
     requiredPrivacyNoticeVersion,
     receivedAt: new Date(now).toISOString(),
@@ -106,7 +134,7 @@ export async function ingestNotificationMetadataBatch({ principal, events, repos
 }
 
 /** Owner-only, versioned allowlist. An empty list is an immediate disable. */
-export function applyNotificationAppAllowlist(principal, device, current, update) {
+export function applyNotificationAppAllowlist(principal, device, current, update, approvedPackages = []) {
   if (!principal || principal.kind !== 'user' || principal.status !== 'active' || principal.role !== 'owner' ||
       !principal.accountId || principal.accountId !== device?.accountId || device?.status !== 'active' ||
       typeof principal.userId !== 'string' || !principal.userId.trim()) {
@@ -123,7 +151,11 @@ export function applyNotificationAppAllowlist(principal, device, current, update
   if (update.packages.length > 0 && update.expectedVersion !== currentVersion) {
     throw new PolicyError('stale_notification_allowlist', 'Notification app selection changed; reload before enabling.');
   }
-  if (new Set(update.packages).size !== update.packages.length || update.packages.some((name) => typeof name !== 'string' || !PACKAGE_RE.test(name))) {
+  if (update.packages.some((name) => typeof name === 'string' && PACKAGE_RE.test(name) &&
+      (!isPermittedNotificationPackage(name) || !approvedPackages.includes(name)))) {
+    throw new PolicyError('notification_private_app_forbidden', 'Private, messaging, social, financial, authentication and health apps are excluded.');
+  }
+  if (new Set(update.packages).size !== update.packages.length || update.packages.some((name) => !isPermittedNotificationPackage(name))) {
     throw new PolicyError('invalid_notification_package', 'Notification app package names are invalid or duplicated.');
   }
   return Object.freeze({
@@ -136,7 +168,7 @@ export function applyNotificationAppAllowlist(principal, device, current, update
 }
 
 /** Owner-scoped read/replace; persistence must recheck ownership and version atomically. */
-export async function updateNotificationAppAllowlist({ principal, deviceId, update, repository }) {
+export async function updateNotificationAppAllowlist({ principal, deviceId, update, repository, approvedPackages = [] }) {
   if (!repository || typeof repository.findOwnedDevice !== 'function' ||
       typeof repository.getNotificationAppAllowlist !== 'function' ||
       typeof repository.replaceNotificationAppAllowlistAtomically !== 'function') {
@@ -145,7 +177,7 @@ export async function updateNotificationAppAllowlist({ principal, deviceId, upda
   const device = await repository.findOwnedDevice({ accountId: principal?.accountId, deviceId });
   if (!device) throw new PolicyError('device_not_found', 'Device was not found in this account.');
   const current = await repository.getNotificationAppAllowlist({ accountId: principal.accountId, deviceId });
-  const next = applyNotificationAppAllowlist(principal, device, current, update);
+  const next = applyNotificationAppAllowlist(principal, device, current, update, approvedPackages);
   return repository.replaceNotificationAppAllowlistAtomically({
     accountId: principal.accountId,
     deviceId,

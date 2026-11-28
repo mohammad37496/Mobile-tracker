@@ -156,6 +156,16 @@ test('completion verifies storage object metadata and consumes intent exactly on
   await assert.rejects(() => completeFileUpload({ principal, fileId: intent.fileId, repository, storage, now: 3000 }), { code: 'upload_intent_consumed' });
 });
 
+test('completion rechecks intent expiry after storage inspection before registration', async () => {
+  const { repository, storage, intent } = await createFixture();
+  const expiresAt = Date.parse(repository.intents.get(intent.fileId).expiresAt);
+  await assert.rejects(() => completeFileUpload({
+    principal, fileId: intent.fileId, repository, storage, now: 2000,
+    clock: () => expiresAt + 1,
+  }), { code: 'upload_intent_expired' });
+  assert.equal(repository.files.size, 0);
+});
+
 test('completion rejects an upload intent from before a pause transition before inspecting storage', async () => {
   const { repository, storage, intent } = await createFixture();
   const lookup = repository.findUploadIntentForDevice.bind(repository);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { attachPoolErrorHandler, createPoolOptions } from './pool.mjs';
+import { attachPoolErrorHandler, createPoolOptions, createPrivateNetworkStreamFactory } from './pool.mjs';
 
 test('PostgreSQL pool requires a PostgreSQL connection URL', () => {
   assert.throws(() => createPoolOptions({}), /DATABASE_URL is required/);
@@ -43,9 +43,70 @@ test('production permits plaintext only for an explicitly declared private singl
     NODE_ENV: 'production',
   };
   assert.equal(createPoolOptions(base).ssl, false);
+  assert.equal(typeof createPoolOptions(base).stream, 'function', 'plaintext private connections must validate resolved addresses before connecting');
   assert.throws(() => createPoolOptions({ ...base, DATABASE_PRIVATE_NETWORK: 'false' }), /mandatory in production/);
   assert.throws(() => createPoolOptions({ ...base, DATABASE_URL: 'postgresql://user:secret@db.example.test:5432/devicecontrol' }), /mandatory in production/);
   assert.throws(() => createPoolOptions({ ...base, DATABASE_URL: 'postgresql://user:secret@localhost:5432/devicecontrol' }), /mandatory in production/);
+});
+
+test('private plaintext PostgreSQL stream connects only to verified RFC1918 or IPv6 unique-local DNS answers', () => {
+  class FakeSocket extends EventEmitter {
+    setNoDelay() { return this; }
+    connect(options) { this.connected = options; return this; }
+    destroy(error) { this.destroyed = true; if (error) this.emit('error', error); return this; }
+  }
+
+  const privateSocket = new FakeSocket();
+  let lookupOptions;
+  const privateStream = createPrivateNetworkStreamFactory({
+    socketFactory: () => privateSocket,
+    lookup(host, options, callback) {
+      assert.equal(host, 'db-internal');
+      lookupOptions = options;
+      callback(null, [{ address: '10.24.0.8', family: 4 }, { address: 'fd12:3456::8', family: 6 }]);
+    },
+  })();
+  privateStream.on('error', () => {});
+  privateStream.connect(5432, 'db-internal');
+  assert.deepEqual(lookupOptions, { all: true, verbatim: true });
+  assert.deepEqual(privateSocket.connected, { port: 5432, host: '10.24.0.8' });
+
+  const publicSocket = new FakeSocket();
+  const publicErrors = [];
+  const publicStream = createPrivateNetworkStreamFactory({
+    socketFactory: () => publicSocket,
+    lookup(_host, _options, callback) {
+      callback(null, [{ address: '10.24.0.8', family: 4 }, { address: '203.0.113.8', family: 4 }]);
+    },
+  })();
+  publicStream.on('error', (error) => publicErrors.push(error));
+  publicStream.connect(5432, 'db-internal');
+  assert.equal(publicSocket.connected, undefined);
+  assert.equal(publicSocket.destroyed, true);
+  assert.equal(publicErrors[0]?.code, 'database_private_network_address_invalid');
+
+  const timedOutSocket = new FakeSocket();
+  let resolveTimedOutLookup;
+  const timedOutStream = createPrivateNetworkStreamFactory({
+    socketFactory: () => timedOutSocket,
+    lookup(_host, _options, callback) { resolveTimedOutLookup = callback; },
+  })();
+  timedOutStream.connect(5432, 'db-internal');
+  timedOutSocket.destroy();
+  resolveTimedOutLookup(null, [{ address: '10.24.0.8', family: 4 }]);
+  assert.equal(timedOutSocket.connected, undefined, 'late DNS completion must not reconnect a timed-out socket');
+
+  const unresolvedSocket = new FakeSocket();
+  const unresolvedErrors = [];
+  const unresolvedStream = createPrivateNetworkStreamFactory({
+    socketFactory: () => unresolvedSocket,
+    lookup(_host, _options, callback) { callback(Object.assign(new Error('private DNS unavailable'), { code: 'ENOTFOUND' })); },
+  })();
+  unresolvedStream.on('error', (error) => unresolvedErrors.push(error));
+  unresolvedStream.connect(5432, 'db-internal');
+  assert.equal(unresolvedSocket.connected, undefined);
+  assert.equal(unresolvedErrors[0]?.code, 'database_private_network_address_invalid');
+  assert.doesNotMatch(unresolvedErrors[0]?.message ?? '', /private DNS unavailable|db-internal/);
 });
 
 test('idle pool errors are handled and log only a bounded error code', () => {

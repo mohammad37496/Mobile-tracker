@@ -86,4 +86,13 @@ class DeviceHealthJobLifecycleTest {
         val serverValue = " consent-v2 "
         assertEquals(serverValue, DeviceConsentVersionPolicy.acceptedVersion(serverValue))
     }
+
+    @Test
+    fun expiredOrUnverifiableConsentVersionIsNeverCurrent() {
+        assertTrue(DeviceConsentVersionPolicy.isCurrent("device-consent-v2", "device-consent-v2"))
+        assertFalse(DeviceConsentVersionPolicy.isCurrent("device-consent-v1", "device-consent-v2"))
+        assertFalse(DeviceConsentVersionPolicy.isCurrent(null, "device-consent-v2"))
+        assertFalse(DeviceConsentVersionPolicy.isCurrent("device-consent-v2", null))
+        assertFalse(DeviceConsentVersionPolicy.isCurrent("x".repeat(33), "x".repeat(33)))
+    }
 }

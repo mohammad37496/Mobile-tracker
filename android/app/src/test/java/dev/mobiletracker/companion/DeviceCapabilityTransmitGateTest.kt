@@ -11,12 +11,14 @@ class DeviceCapabilityTransmitGateTest {
         capabilityFound: Boolean = true,
         ownerGrantEnabled: Boolean? = true,
         deviceConsentEnabled: Boolean? = true,
+        consentVersion: String? = "device-consent-v1",
+        acceptedConsentVersion: String? = "device-consent-v1",
         enabled: Boolean? = true,
         state: String? = "enabled",
         permission: String? = "not_required",
     ) = DeviceCapabilityTransmitGate.canTransmit(
         httpStatus, accountPaused, capabilityFound, ownerGrantEnabled,
-        deviceConsentEnabled, enabled, state, permission,
+        deviceConsentEnabled, consentVersion, acceptedConsentVersion, enabled, state, permission,
     )
 
     @Test fun permitsOnlyFreshFullyEnabledCapabilityState() {
@@ -39,6 +41,9 @@ class DeviceCapabilityTransmitGateTest {
         assertFalse(allowed(ownerGrantEnabled = null))
         assertFalse(allowed(deviceConsentEnabled = false))
         assertFalse(allowed(deviceConsentEnabled = null))
+        assertFalse(allowed(consentVersion = "device-consent-v0", acceptedConsentVersion = "device-consent-v1"))
+        assertFalse(allowed(consentVersion = null))
+        assertFalse(allowed(acceptedConsentVersion = null))
         assertFalse(allowed(enabled = false))
         assertFalse(allowed(enabled = null))
         assertFalse(allowed(state = "disabled"))
@@ -53,4 +58,5 @@ class DeviceCapabilityTransmitGateTest {
         assertFalse(DeviceCapabilityTransmitGate.isSupportedCapability("installed_app_inventory"))
         assertFalse(DeviceCapabilityTransmitGate.isSupportedCapability("user_selected_files"))
     }
+
 }

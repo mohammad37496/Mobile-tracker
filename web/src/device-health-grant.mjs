@@ -13,6 +13,10 @@ export function parseDeviceHealthGrant(payload) {
     version,
     acceptedGrantVersion: payload.acceptedGrantVersion,
     osPermissionState: typeof item.osPermissionState === 'string' ? item.osPermissionState : 'unknown',
+    consentVersion: typeof item.consentVersion === 'string' ? item.consentVersion : null,
+    acceptedConsentVersion: typeof item.acceptedConsentVersion === 'string' ? item.acceptedConsentVersion : null,
+    privacyNoticeCurrent: item.privacyNoticeCurrent === true,
+    state: typeof item.state === 'string' ? item.state : 'unknown',
   };
 }
 

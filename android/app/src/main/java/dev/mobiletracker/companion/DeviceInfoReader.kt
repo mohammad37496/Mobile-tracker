@@ -19,15 +19,13 @@ object DeviceInfoReader {
                 context.packageManager.getPackageInfo(context.packageName, 0)
             }
         }.getOrNull()
-        val manufacturer = Build.MANUFACTURER.orEmpty().ifBlank { "unknown" }.take(80)
-        val model = Build.MODEL.orEmpty().ifBlank { "unknown" }.take(80)
-        val androidVersion = Build.VERSION.RELEASE.orEmpty().ifBlank { "unknown" }.take(40)
-        val appVersion = packageInfo?.versionName.orEmpty().ifBlank { "unknown" }.take(40)
-        return JSONObject()
-            .put("manufacturer", manufacturer)
-            .put("model", model)
-            .put("androidVersion", androidVersion)
-            .put("androidSdk", Build.VERSION.SDK_INT)
-            .put("appVersion", appVersion)
+        val metadata = DeviceInfoMapping.create(
+            manufacturer = Build.MANUFACTURER,
+            model = Build.MODEL,
+            androidVersion = Build.VERSION.RELEASE,
+            androidSdk = Build.VERSION.SDK_INT,
+            appVersion = packageInfo?.versionName,
+        )
+        return JSONObject(metadata.asMap())
     }
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { filterDevices, getDashboardSummary, revokeDevice } from './dashboard-state.mjs';
 
 const devices = [
-  { id: 'a', name: 'Phone', model: 'Pixel', status: 'active', minutesSinceSeen: 3, capabilities: [{ enabled: true }] },
+  { id: 'a', name: 'Phone', assetCode:'MT-001', model: 'Pixel', status: 'active', minutesSinceSeen: 3, capabilities: [{ enabled: true }] },
   { id: 'b', name: 'Tablet', model: 'Galaxy', status: 'active', minutesSinceSeen: 40, capabilities: [] },
   { id: 'c', name: 'Old phone', model: 'Xiaomi', status: 'revoked', minutesSinceSeen: 1, capabilities: [{ enabled: false }] },
 ];
@@ -12,6 +12,7 @@ test('device search matches name and model case-insensitively', () => {
   assert.deepEqual(filterDevices(devices, 'PIX'), [devices[0]]);
   assert.deepEqual(filterDevices(devices, 'phone').map((item) => item.id), ['a', 'c']);
   assert.equal(filterDevices(devices, 'missing').length, 0);
+  assert.deepEqual(filterDevices(devices, 'mt-001'), [devices[0]]);
 });
 
 test('device status filter composes with search and supports all, active and revoked', () => {

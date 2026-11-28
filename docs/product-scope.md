@@ -25,7 +25,7 @@ Provide a transparent, consent-based management system for organization-owned or
 
 ## Consent state machine
 
-Each active capability has its own state: `disabled`, `pending_permission`, `enabled`, `permission_denied`, `paused`, or `revoked`. The app must display the current state, last successful collection time, data categories, and a direct disable action. A server-side capability grant never substitutes for Android permission or explicit device consent. The current notice is `privacy-notice-v2`; a content change requires a new version and server configuration.
+Each active capability has its own state: `disabled`, `pending_permission`, `enabled`, `permission_denied`, `paused`, or `revoked`. The app must display the current state, last successful collection time, data categories, and a direct disable action. A server-side capability grant never substitutes for Android permission or explicit device consent. The current notice is `privacy-notice-v3`; a content change requires a new version and server configuration.
 
 ## User controls
 

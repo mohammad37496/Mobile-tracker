@@ -1,9 +1,44 @@
 import pg from 'pg';
-import { isIP } from 'node:net';
+import { isIP, Socket } from 'node:net';
+import { lookup as dnsLookup } from 'node:dns';
 
 const { Pool } = pg;
 
 const databaseConfigurationError = (message) => Object.assign(new Error(message), { code: 'database_configuration_invalid' });
+
+function isPrivateNetworkAddress(address) {
+  if (isIP(address) === 4) {
+    const [first, second] = address.split('.').map(Number);
+    return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
+  }
+  if (isIP(address) === 6) {
+    const first = address.toLowerCase().split(':')[0];
+    return first.startsWith('fc') || first.startsWith('fd');
+  }
+  return false;
+}
+
+export function createPrivateNetworkStreamFactory({ lookup = dnsLookup, socketFactory = () => new Socket() } = {}) {
+  return () => {
+    const socket = socketFactory();
+    const connect = socket.connect.bind(socket);
+    socket.connect = (port, host) => {
+      lookup(host, { all: true, verbatim: true }, (error, addresses) => {
+        if (socket.destroyed) return;
+        if (error || !Array.isArray(addresses) || addresses.length === 0 || addresses.some(({ address }) => !isPrivateNetworkAddress(address))) {
+          const failure = Object.assign(databaseConfigurationError('Private PostgreSQL endpoint must resolve only to RFC1918 or IPv6 unique-local addresses.'), {
+            code: 'database_private_network_address_invalid',
+          });
+          socket.destroy(failure);
+          return;
+        }
+        connect({ port, host: addresses[0].address });
+      });
+      return socket;
+    };
+    return socket;
+  };
+}
 
 export function createPoolOptions(env = process.env) {
   const connectionString = env.DATABASE_URL?.trim();
@@ -35,6 +70,7 @@ export function createPoolOptions(env = process.env) {
 
   return {
     connectionString,
+    ...(explicitlyPrivateUnencrypted ? { stream: createPrivateNetworkStreamFactory() } : {}),
     ...(sslMode === 'require' ? { ssl: { rejectUnauthorized: true } } : {}),
     ...(sslMode === 'no-verify' ? { ssl: { rejectUnauthorized: false } } : {}),
     ...(sslMode === 'disable' ? { ssl: false } : {}),

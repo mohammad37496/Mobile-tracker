@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { cursorTimestampSql, decodePageCursor, encodePageCursor, PostgresRepository } from './postgres-repository.mjs';
+import { cursorTimestampSql, decodePageCursor, encodePageCursor, hasCurrentPrivacyNotice, PostgresRepository } from './postgres-repository.mjs';
+import { NOTIFICATION_DISCLOSURE_VERSION } from '../core/notification-metadata.mjs';
+
 
 /**
  * PostgreSQL-only durable data-request queue. Jobs and requests are inserted
@@ -63,12 +65,104 @@ export class DataRequestRepository extends PostgresRepository {
     };
   }
 
-  async getDataRequestArtifact({ accountId, requestId, now = new Date() }) {
-    const result = await this.pool.query(
-      "SELECT a.payload,a.expires_at FROM devicecontrol.data_request_artifacts a JOIN devicecontrol.data_requests r ON r.id=a.data_request_id AND r.account_id=a.account_id WHERE a.account_id=$1 AND a.data_request_id=$2 AND a.expires_at>$3 AND r.request_type='export' AND r.status='completed'",
-      [accountId, requestId, now],
-    );
-    return result.rows[0] ?? null;
+  async listNotificationAuthorizedDeviceIds({ accountId, requiredOwnerGrantVersion = 'owner-grant-v1', requiredConsentVersion = NOTIFICATION_DISCLOSURE_VERSION, requiredAllowlistVersion = NOTIFICATION_DISCLOSURE_VERSION, requiredPrivacyNoticeVersion = 'privacy-notice-v3' }, executor = this.pool) {
+    // Keep the same account -> devices -> grants -> consents -> allowlists lock order
+    // as collection/revocation. A revocation either wins before this read or waits
+    // until the export snapshot has committed; it cannot race a stale authorization.
+    const accountResult = await executor.query('SELECT status,deleted_at,deletion_requested_at,collection_paused_at FROM devicecontrol.accounts WHERE id=$1 FOR SHARE', [accountId]);
+    const account = accountResult.rows[0];
+    if (!account || account.status !== 'active' || account.deleted_at != null || account.deletion_requested_at != null || account.collection_paused_at != null) return [];
+    const devices = await executor.query('SELECT id,status,privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE account_id=$1 ORDER BY id FOR SHARE', [accountId]);
+    if (!devices.rowCount) return [];
+    const grants = await executor.query(`SELECT g.device_id,g.enabled,g.grant_version FROM devicecontrol.capability_grants g
+      JOIN devicecontrol.devices d ON d.id=g.device_id WHERE d.account_id=$1 AND g.capability='selected_notification_metadata'
+      ORDER BY g.device_id FOR SHARE OF g`, [accountId]);
+    const consents = await executor.query(`SELECT c.device_id,c.enabled,c.consent_version,c.os_permission_state FROM devicecontrol.device_consent_receipts c
+      JOIN devicecontrol.devices d ON d.id=c.device_id WHERE d.account_id=$1 AND c.capability='selected_notification_metadata'
+      ORDER BY c.device_id FOR SHARE OF c`, [accountId]);
+    const allowlists = await executor.query(`SELECT n.device_id,n.packages,n.grant_version FROM devicecontrol.notification_app_allowlists n
+      JOIN devicecontrol.devices d ON d.id=n.device_id WHERE d.account_id=$1 ORDER BY n.device_id FOR SHARE OF n`, [accountId]);
+    const grantByDevice = new Map(grants.rows.map((row) => [row.device_id, row]));
+    const consentByDevice = new Map(consents.rows.map((row) => [row.device_id, row]));
+    const allowlistByDevice = new Map(allowlists.rows.map((row) => [row.device_id, row]));
+    const now = new Date().toISOString();
+    return devices.rows.filter((device) => {
+      const grant = grantByDevice.get(device.id);
+      const consent = consentByDevice.get(device.id);
+      const allowlist = allowlistByDevice.get(device.id);
+      const acceptedAt = device.privacy_notice_accepted_at instanceof Date ? device.privacy_notice_accepted_at.toISOString() : device.privacy_notice_accepted_at;
+      return device.status === 'active' && hasCurrentPrivacyNotice({version:device.privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now}) &&
+        grant?.enabled === true && grant.grant_version === requiredOwnerGrantVersion &&
+        consent?.enabled === true && consent.consent_version === requiredConsentVersion && consent.os_permission_state === 'granted' &&
+        allowlist?.grant_version === requiredAllowlistVersion && Array.isArray(allowlist.packages) && allowlist.packages.length > 0;
+    }).map((device) => device.id);
+  }
+
+  async listDeviceHealthAuthorizedDeviceIds({ accountId, requiredOwnerGrantVersion = 'owner-grant-v1', requiredConsentVersion = 'device-consent-v1', requiredPrivacyNoticeVersion = 'privacy-notice-v3' }, executor = this.pool) {
+    const accountResult = await executor.query('SELECT status,deleted_at,deletion_requested_at,collection_paused_at FROM devicecontrol.accounts WHERE id=$1 FOR SHARE', [accountId]);
+    const account = accountResult.rows[0];
+    if (!account || account.status !== 'active' || account.deleted_at != null || account.deletion_requested_at != null || account.collection_paused_at != null) return [];
+    const devices = await executor.query('SELECT id,status,privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE account_id=$1 ORDER BY id FOR SHARE', [accountId]);
+    const grants = await executor.query(`SELECT g.device_id,g.enabled,g.grant_version FROM devicecontrol.capability_grants g
+      JOIN devicecontrol.devices d ON d.id=g.device_id WHERE d.account_id=$1 AND g.capability='device_health'
+      ORDER BY g.device_id FOR SHARE OF g`, [accountId]);
+    const consents = await executor.query(`SELECT c.device_id,c.enabled,c.consent_version,c.os_permission_state FROM devicecontrol.device_consent_receipts c
+      JOIN devicecontrol.devices d ON d.id=c.device_id WHERE d.account_id=$1 AND c.capability='device_health'
+      ORDER BY c.device_id FOR SHARE OF c`, [accountId]);
+    const grantByDevice = new Map(grants.rows.map((row) => [row.device_id, row]));
+    const consentByDevice = new Map(consents.rows.map((row) => [row.device_id, row]));
+    const now = new Date().toISOString();
+    return devices.rows.filter((device) => {
+      const grant = grantByDevice.get(device.id);
+      const consent = consentByDevice.get(device.id);
+      const acceptedAt = device.privacy_notice_accepted_at instanceof Date ? device.privacy_notice_accepted_at.toISOString() : device.privacy_notice_accepted_at;
+      return device.status === 'active' && hasCurrentPrivacyNotice({version:device.privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now}) &&
+        grant?.enabled === true && grant.grant_version === requiredOwnerGrantVersion &&
+        consent?.enabled === true && consent.consent_version === requiredConsentVersion && consent.os_permission_state === 'not_required';
+    }).map((device) => device.id);
+  }
+
+  async getDataRequestArtifact({ accountId, requestId, now = new Date(), requiredOwnerGrantVersion = 'owner-grant-v1', requiredConsentVersion = NOTIFICATION_DISCLOSURE_VERSION, requiredAllowlistVersion = NOTIFICATION_DISCLOSURE_VERSION, requiredDeviceHealthConsentVersion = 'device-consent-v1', requiredPrivacyNoticeVersion = 'privacy-notice-v3' }) {
+    return this.transaction(async (client) => {
+      const result = await client.query(
+        "SELECT a.payload,a.expires_at FROM devicecontrol.data_request_artifacts a JOIN devicecontrol.data_requests r ON r.id=a.data_request_id AND r.account_id=a.account_id WHERE a.account_id=$1 AND a.data_request_id=$2 AND a.expires_at>$3 AND r.request_type='export' AND r.status='completed'",
+        [accountId, requestId, now],
+      );
+      const artifact = result.rows[0];
+      if (!artifact) return null;
+      const allowedDeviceIds = new Set(await this.listNotificationAuthorizedDeviceIds({
+        accountId, requiredOwnerGrantVersion, requiredConsentVersion, requiredAllowlistVersion, requiredPrivacyNoticeVersion,
+      }, client));
+      const allowedHealthDeviceIds = new Set(await this.listDeviceHealthAuthorizedDeviceIds({
+        accountId, requiredOwnerGrantVersion, requiredConsentVersion: requiredDeviceHealthConsentVersion, requiredPrivacyNoticeVersion,
+      }, client));
+      const payload = typeof artifact.payload === 'string' ? JSON.parse(artifact.payload) : artifact.payload;
+      const safePayload = { ...payload };
+      delete safePayload.fileContentDelivery;
+      return {
+        ...artifact,
+        payload: {
+          ...safePayload,
+          deviceHealthSnapshots: (Array.isArray(payload?.deviceHealthSnapshots) ? payload.deviceHealthSnapshots : [])
+            .filter((row) => allowedHealthDeviceIds.has(row.device_id)),
+          notificationMetadata: (Array.isArray(payload?.notificationMetadata) ? payload.notificationMetadata : [])
+            .filter((row) => allowedDeviceIds.has(row.device_id)),
+          notificationAllowlists: (Array.isArray(payload?.notificationAllowlists) ? payload.notificationAllowlists : [])
+            .filter((row) => allowedDeviceIds.has(row.device_id)),
+          events: (Array.isArray(payload?.events) ? payload.events : [])
+            .filter((row) => (row.capability === 'device_health' && allowedHealthDeviceIds.has(row.device_id)) ||
+              (row.capability === 'selected_notification_metadata' && allowedDeviceIds.has(row.device_id))),
+          capabilityGrants: (Array.isArray(payload?.capabilityGrants) ? payload.capabilityGrants : [])
+            .filter((row) => row.capability === 'device_health' || row.capability === 'selected_notification_metadata'),
+          deviceConsents: (Array.isArray(payload?.deviceConsents) ? payload.deviceConsents : [])
+            .filter((row) => row.capability === 'device_health' || row.capability === 'selected_notification_metadata'),
+          devicePermissionStates: [],
+          installedAppSnapshots: [],
+          locationSamples: [],
+          files: [],
+        },
+      };
+    });
   }
 
   async getDataRequestStatus({ accountId, requestId, type = null }) {
@@ -238,6 +332,27 @@ export class DataRequestRepository extends PostgresRepository {
     return result.rows;
   }
 
+  async cleanupExpiredUploadIntentAtomically({accountId,intentId,objectKey,workerId,now=new Date(),cleanupStorage}) {
+    if(typeof cleanupStorage!=='function')throw new Error('Expired upload cleanup requires a storage cleanup callback.');
+    return this.transaction(async(client)=>{
+      const result=await client.query('SELECT id,object_key,expires_at,consumed_at FROM devicecontrol.upload_intents WHERE id=$1 AND account_id=$2 FOR UPDATE',[intentId,accountId]);
+      const intent=result.rows[0];
+      if(!intent)return {status:'not_found'};
+      if(intent.object_key!==objectKey)return {status:'mismatch'};
+      if(intent.consumed_at!=null)return {status:'consumed'};
+      if(new Date(intent.expires_at).getTime()+60000>new Date(now).getTime())return {status:'not_expired'};
+      // Hold the intent row lock across external deletion. Completion takes the
+      // same lock, so it cannot register a file after its object is removed.
+      await cleanupStorage({objectKey:intent.object_key,uploadUrlExpiresAt:intent.expires_at});
+      const removed=await client.query('DELETE FROM devicecontrol.upload_intents WHERE id=$1 AND account_id=$2 AND consumed_at IS NULL RETURNING id',[intentId,accountId]);
+      if(!removed.rowCount)return {status:'consumed'};
+      await client.query(`INSERT INTO devicecontrol.security_audit_events(id,account_id,actor_type,actor_id,action,target_type,target_id,outcome,safe_metadata)
+        VALUES($1,$2,'system',$3,'file.upload_intent.expired_cleanup','upload_intent',$4,'success',jsonb_build_object('code','expired'))`,
+        [randomUUID(),accountId,workerId,intentId]);
+      return {status:'cleaned'};
+    });
+  }
+
   async removeExpiredUploadIntentAtomically({accountId,intentId,objectKey,workerId,now=new Date()}) {
     return this.transaction(async(client)=>{
       const result=await client.query('SELECT id,object_key,expires_at,consumed_at FROM devicecontrol.upload_intents WHERE id=$1 AND account_id=$2 FOR UPDATE',[intentId,accountId]);
@@ -253,52 +368,44 @@ export class DataRequestRepository extends PostgresRepository {
     });
   }
 
-  async buildAccountExportSnapshot({ accountId }) {
+  async buildAccountExportSnapshot({ accountId, requiredOwnerGrantVersion = 'owner-grant-v1', requiredConsentVersion = NOTIFICATION_DISCLOSURE_VERSION, requiredAllowlistVersion = NOTIFICATION_DISCLOSURE_VERSION, requiredDeviceHealthConsentVersion = 'device-consent-v1', requiredPrivacyNoticeVersion = 'privacy-notice-v3' }) {
     const client = await this.pool.connect();
     try {
-      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      // This snapshot performs no writes, but it takes shared authorization locks
+      // so a consent revocation cannot commit ahead of a stale export response.
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
       const read = async (sql) => (await client.query(sql, [accountId])).rows;
       const accountRows = await read("SELECT id,name,status,created_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL");
       if (!accountRows[0]) throw Object.assign(new Error('Account is unavailable.'), { code: 'account_unavailable' });
+      const allowedNotificationDeviceIds = await this.listNotificationAuthorizedDeviceIds({
+        accountId, requiredOwnerGrantVersion, requiredConsentVersion, requiredAllowlistVersion, requiredPrivacyNoticeVersion,
+      }, client);
+      const allowedHealthDeviceIds = await this.listDeviceHealthAuthorizedDeviceIds({
+        accountId, requiredOwnerGrantVersion, requiredConsentVersion: requiredDeviceHealthConsentVersion, requiredPrivacyNoticeVersion,
+      }, client);
       const [
-        members, devices, grants, consents, permissions, health, installedApps, events, locations,
-        notifications, notificationAllowlists, files, requests, auditEvents,
+        members, devices, grants, consents, health, events, notifications, notificationAllowlists, requests, auditEvents,
       ] = await Promise.all([
         read('SELECT user_id,role,created_at FROM devicecontrol.account_members WHERE account_id=$1 ORDER BY created_at'),
         read('SELECT id,installation_id,label,manufacturer,model,android_version,android_sdk,app_version,status,last_seen_at,created_at FROM devicecontrol.devices WHERE account_id=$1 ORDER BY created_at'),
-        read('SELECT g.device_id,g.capability,g.enabled,g.version,g.grant_version,g.granted_by_user_id,g.updated_at FROM devicecontrol.capability_grants g JOIN devicecontrol.devices d ON d.id=g.device_id WHERE d.account_id=$1 ORDER BY g.device_id,g.capability'),
-        read('SELECT c.device_id,c.capability,c.consent_version,c.enabled,c.state_version,c.os_permission_state,c.user_action_at,c.received_at FROM devicecontrol.device_consent_receipts c JOIN devicecontrol.devices d ON d.id=c.device_id WHERE d.account_id=$1 ORDER BY c.device_id,c.capability'),
-        read('SELECT p.device_id,p.permission_key,p.state,p.observed_at FROM devicecontrol.device_permission_states p JOIN devicecontrol.devices d ON d.id=p.device_id WHERE d.account_id=$1 ORDER BY p.device_id,p.permission_key'),
-        read(`SELECT s.device_id,s.sequence,s.observed_at,s.received_at,s.battery_percent,s.charging,s.network_transport,s.app_health
+        read("SELECT g.device_id,g.capability,g.enabled,g.version,g.grant_version,g.granted_by_user_id,g.updated_at FROM devicecontrol.capability_grants g JOIN devicecontrol.devices d ON d.id=g.device_id WHERE d.account_id=$1 AND g.capability IN ('device_health','selected_notification_metadata') ORDER BY g.device_id,g.capability"),
+        read("SELECT c.device_id,c.capability,c.consent_version,c.enabled,c.state_version,c.os_permission_state,c.user_action_at,c.received_at FROM devicecontrol.device_consent_receipts c JOIN devicecontrol.devices d ON d.id=c.device_id WHERE d.account_id=$1 AND c.capability IN ('device_health','selected_notification_metadata') ORDER BY c.device_id,c.capability"),
+        (await client.query(`SELECT s.device_id,s.sequence,s.observed_at,s.received_at,s.battery_percent,s.charging,s.network_transport,s.app_health
           FROM devicecontrol.device_snapshots s JOIN devicecontrol.devices d ON d.id=s.device_id
-          WHERE d.account_id=$1 AND (s.received_at>=now()-interval '30 days' OR NOT EXISTS (
+          WHERE d.account_id=$1 AND s.device_id=ANY($2::uuid[]) AND (s.received_at>=now()-interval '30 days' OR NOT EXISTS (
             SELECT 1 FROM devicecontrol.device_snapshots newer WHERE newer.device_id=s.device_id AND newer.sequence>s.sequence))
-          ORDER BY s.observed_at`),
-        read(`SELECT s.id,s.device_id,s.sequence,s.captured_at,s.received_at,
-          COALESCE(jsonb_agg(jsonb_build_object('packageName',r.package_name,'label',r.label,'versionName',r.version_name,'versionCode',r.version_code,'systemApp',r.system_app) ORDER BY r.package_name)
-            FILTER (WHERE r.package_name IS NOT NULL),'[]'::jsonb) AS packages
-          FROM devicecontrol.installed_app_snapshots s
-          JOIN devicecontrol.devices d ON d.id=s.device_id
-          LEFT JOIN devicecontrol.installed_app_records r ON r.snapshot_id=s.id
-          WHERE d.account_id=$1
-            AND (s.received_at>=now()-interval '30 days' OR NOT EXISTS (
-              SELECT 1 FROM devicecontrol.installed_app_snapshots newer
-              WHERE newer.device_id=s.device_id AND newer.sequence>s.sequence))
-          GROUP BY s.id,s.device_id,s.sequence,s.captured_at,s.received_at ORDER BY s.captured_at`),
-        read("SELECT e.device_id,e.event_id,e.sequence,e.event_type,e.capability,e.occurred_at,e.received_at,e.safe_metadata FROM devicecontrol.device_events e JOIN devicecontrol.devices d ON d.id=e.device_id WHERE d.account_id=$1 AND e.received_at>=now()-interval '90 days' ORDER BY e.received_at"),
-        read("SELECT l.device_id,l.event_id,l.sequence,l.latitude,l.longitude,l.accuracy_m,l.observed_at,l.received_at FROM devicecontrol.location_samples l JOIN devicecontrol.devices d ON d.id=l.device_id WHERE d.account_id=$1 AND l.received_at>=now()-interval '7 days' ORDER BY l.observed_at"),
-        read("SELECT n.device_id,n.event_id,n.sequence,n.package_name,n.category,n.posted_at,n.received_at FROM devicecontrol.notification_metadata_events n JOIN devicecontrol.devices d ON d.id=n.device_id WHERE d.account_id=$1 AND n.received_at>=now()-interval '30 days' ORDER BY n.posted_at"),
-        read('SELECT a.device_id,a.packages,a.version,a.grant_version,a.updated_by_user_id,a.updated_at FROM devicecontrol.notification_app_allowlists a JOIN devicecontrol.devices d ON d.id=a.device_id WHERE d.account_id=$1 ORDER BY a.device_id'),
-        read('SELECT f.id,f.device_id,f.display_name,f.mime_type,f.size_bytes,f.sha256,f.scan_status,f.scanner_version,f.scanned_at,f.created_at,f.deleted_at FROM devicecontrol.user_files f WHERE f.account_id=$1 ORDER BY f.created_at'),
+          ORDER BY s.observed_at`, [accountId, allowedHealthDeviceIds])).rows,
+        (await client.query("SELECT e.device_id,e.event_id,e.sequence,e.event_type,e.capability,e.occurred_at,e.received_at,e.safe_metadata FROM devicecontrol.device_events e JOIN devicecontrol.devices d ON d.id=e.device_id WHERE d.account_id=$1 AND e.received_at>=now()-interval '90 days' AND ((e.capability='device_health' AND e.device_id=ANY($2::uuid[])) OR (e.capability='selected_notification_metadata' AND e.device_id=ANY($3::uuid[]))) ORDER BY e.received_at", [accountId, allowedHealthDeviceIds, allowedNotificationDeviceIds])).rows,
+        (await client.query("SELECT n.device_id,n.event_id,n.sequence,n.package_name,n.category,n.posted_at,n.received_at FROM devicecontrol.notification_metadata_events n JOIN devicecontrol.devices d ON d.id=n.device_id WHERE d.account_id=$1 AND n.device_id=ANY($2::uuid[]) AND n.received_at>=now()-interval '30 days' ORDER BY n.posted_at", [accountId, allowedNotificationDeviceIds])).rows,
+        (await client.query('SELECT a.device_id,a.packages,a.version,a.grant_version,a.updated_by_user_id,a.updated_at FROM devicecontrol.notification_app_allowlists a JOIN devicecontrol.devices d ON d.id=a.device_id WHERE d.account_id=$1 AND a.device_id=ANY($2::uuid[]) ORDER BY a.device_id', [accountId, allowedNotificationDeviceIds])).rows,
         read('SELECT id,request_type,status,requested_at,completed_at FROM devicecontrol.data_requests WHERE account_id=$1 ORDER BY requested_at'),
         read('SELECT actor_type,actor_id,action,target_type,target_id,outcome,safe_metadata,created_at FROM devicecontrol.security_audit_events WHERE account_id=$1 ORDER BY created_at'),
       ]);
       const snapshot = {
         exportedAt: new Date().toISOString(), account: accountRows[0], members, devices,
-        capabilityGrants: grants, deviceConsents: consents, devicePermissionStates: permissions,
-        deviceHealthSnapshots: health, installedAppSnapshots: installedApps, events,
-        locationSamples: locations, notificationMetadata: notifications, notificationAllowlists,
-        files, fileContentDelivery: 'verified file objects are available separately through owner-only short-lived download URLs',
+        capabilityGrants: grants, deviceConsents: consents,
+        deviceHealthSnapshots: health, events,
+        notificationMetadata: notifications, notificationAllowlists,
         requests, securityAuditEvents: auditEvents,
       };
       await client.query('COMMIT');
@@ -312,7 +419,6 @@ export class DataRequestRepository extends PostgresRepository {
   }
 
   async claimDataRequestJob({ workerId, now = new Date(), leaseMs = 300000 }) {
-    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw new Error('Worker lease duration must be a positive safe integer.');
     return this.transaction(async (client) => {
       const result = await client.query(
         "WITH candidate AS (SELECT id FROM devicecontrol.data_request_jobs WHERE attempts<max_attempts AND ((status='pending' AND available_at<=$1) OR (status='processing' AND locked_at<=$1-($3 * interval '1 millisecond'))) ORDER BY available_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE devicecontrol.data_request_jobs j SET status='processing',attempts=j.attempts+1,locked_at=$1,locked_by=$2,updated_at=$1 FROM candidate WHERE j.id=candidate.id RETURNING j.*",
@@ -325,19 +431,19 @@ export class DataRequestRepository extends PostgresRepository {
         "INSERT INTO devicecontrol.security_audit_events(id,account_id,actor_type,actor_id,action,target_type,target_id,outcome) VALUES($1,$2,'system',$3,'data_request.processing','data_request',$4,'started')",
         [randomUUID(), row.account_id, workerId, row.data_request_id],
       );
-      return { id: row.id, dataRequestId: row.data_request_id, accountId: row.account_id, type: row.job_type, attempts: row.attempts, maxAttempts: row.max_attempts, workerId, leaseMs };
+      return { id: row.id, dataRequestId: row.data_request_id, accountId: row.account_id, type: row.job_type, attempts: row.attempts, maxAttempts: row.max_attempts, workerId, leaseMs, lockedAt: row.locked_at };
     });
   }
 
-  async renewDataRequestJobLease({job,now=new Date()}) {
-    const result=await this.pool.query("UPDATE devicecontrol.data_request_jobs SET locked_at=$3,updated_at=$3 WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') RETURNING id",[job.id,job.workerId,now,job.leaseMs]);
+  async renewDataRequestJobLease({job,now=new Date(),leaseMs=job.leaseMs??300000}) {
+    const result=await this.pool.query("UPDATE devicecontrol.data_request_jobs SET locked_at=$3,updated_at=$3 WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision*interval '1 millisecond') RETURNING id",[job.id,job.workerId,now,leaseMs]);
     return result.rowCount?{status:'renewed'}:{status:'lost'};
   }
 
-  async deferDataRequestJob({job,availableAt,reason,now=new Date()}) {
+  async deferDataRequestJob({job,availableAt,reason,now=new Date(),leaseMs=job.leaseMs??300000}) {
     if(!['storage_cleanup_required','upload_intents_pending'].includes(reason))throw new Error('Invalid worker deferral reason.');
     return this.transaction(async(client)=>{
-      const updated=await client.query("UPDATE devicecontrol.data_request_jobs SET status='pending',attempts=GREATEST(attempts-1,0),available_at=$2,locked_at=NULL,locked_by=NULL,last_error_code=$3,updated_at=$5 WHERE id=$1 AND status='processing' AND locked_by=$4 AND locked_at>$5::timestamptz-($6::double precision * interval '1 millisecond') RETURNING data_request_id,account_id",[job.id,availableAt,reason,job.workerId,now,job.leaseMs]);
+      const updated=await client.query("UPDATE devicecontrol.data_request_jobs SET status='pending',attempts=GREATEST(attempts-1,0),available_at=$2,locked_at=NULL,locked_by=NULL,last_error_code=$3,updated_at=$5 WHERE id=$1 AND status='processing' AND locked_by=$4 AND locked_at>$5::timestamptz-($6::double precision*interval '1 millisecond') RETURNING data_request_id,account_id",[job.id,availableAt,reason,job.workerId,now,leaseMs]);
       if(!updated.rowCount)throw Object.assign(new Error('Job lease was lost.'),{code:'job_lease_lost'});
       await client.query("UPDATE devicecontrol.data_requests SET status='pending' WHERE id=$1 AND status='processing'",[updated.rows[0].data_request_id]);
       await client.query("INSERT INTO devicecontrol.security_audit_events(id,account_id,actor_type,actor_id,action,target_type,target_id,outcome,safe_metadata) VALUES($1,$2,'system',$3,'data_request.deferred','data_request',$4,'pending',jsonb_build_object('code',$5::text))",[randomUUID(),updated.rows[0].account_id,job.workerId,updated.rows[0].data_request_id,reason]);
@@ -387,16 +493,21 @@ export class DataRequestRepository extends PostgresRepository {
         WHERE s.received_at<=$1::timestamptz-interval '30 days'
           AND EXISTS (SELECT 1 FROM devicecontrol.installed_app_snapshots newer WHERE newer.device_id=s.device_id AND newer.sequence>s.sequence)
         ORDER BY s.received_at LIMIT 1000)
+        DELETE FROM devicecontrol.installed_app_records r USING expired e WHERE r.snapshot_id=e.id`, [now]);
+      await client.query(`WITH expired AS (SELECT s.id FROM devicecontrol.installed_app_snapshots s
+        WHERE s.received_at<=$1::timestamptz-interval '30 days'
+          AND EXISTS (SELECT 1 FROM devicecontrol.installed_app_snapshots newer WHERE newer.device_id=s.device_id AND newer.sequence>s.sequence)
+        ORDER BY s.received_at LIMIT 1000)
         DELETE FROM devicecontrol.installed_app_snapshots s USING expired e WHERE s.id=e.id`, [now]);
       return expired.rowCount;
     });
   }
 
-  async completeExportJob({ job, payload, now = new Date(), artifactTtlMs = 7 * 86400000 }) {
+  async completeExportJob({ job, payload, now = new Date(), artifactTtlMs = 7 * 86400000, leaseMs = job.leaseMs ?? 300000 }) {
     return this.transaction(async (client) => {
       const account=await client.query("SELECT id FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR UPDATE",[job.accountId]);
       if(!account.rowCount)throw Object.assign(new Error('Account deletion has already been requested.'),{code:'account_deletion_requested'});
-      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, job.leaseMs]);
+      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision*interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, leaseMs]);
       if (!lock.rowCount) throw Object.assign(new Error('Job lease was lost.'), { code: 'job_lease_lost' });
       const expiresAt = new Date(new Date(now).getTime() + artifactTtlMs);
       await client.query(
@@ -412,9 +523,9 @@ export class DataRequestRepository extends PostgresRepository {
     });
   }
 
-  async completeDeleteJob({ job, now = new Date() }) {
+  async completeDeleteJob({ job, now = new Date(), leaseMs = job.leaseMs ?? 300000 }) {
     return this.transaction(async (client) => {
-      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, job.leaseMs]);
+      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision*interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, leaseMs]);
       if (!lock.rowCount) throw Object.assign(new Error('Job lease was lost.'), { code: 'job_lease_lost' });
       const account = await client.query("SELECT id,deletion_requested_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' FOR UPDATE", [job.accountId]);
       if (!account.rowCount || !account.rows[0].deletion_requested_at) throw Object.assign(new Error('Account deletion was not requested.'), { code: 'account_unavailable' });
@@ -452,10 +563,10 @@ export class DataRequestRepository extends PostgresRepository {
     });
   }
 
-  async failDataRequestJob({ job, errorCode, now = new Date(), baseDelayMs = 30000 }) {
+  async failDataRequestJob({ job, errorCode, now = new Date(), baseDelayMs = 30000, leaseMs = job.leaseMs ?? 300000 }) {
     const safeCode = String(errorCode ?? 'worker_error').replace(/[^a-z0-9_-]/gi, '_').slice(0, 80) || 'worker_error';
     return this.transaction(async (client) => {
-      const result = await client.query("SELECT attempts,max_attempts FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, job.leaseMs]);
+      const result = await client.query("SELECT attempts,max_attempts FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision*interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, leaseMs]);
       const row = result.rows[0];
       if (!row) return { status: 'lease_lost' };
       const terminal = row.attempts >= row.max_attempts;

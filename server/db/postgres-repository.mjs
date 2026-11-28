@@ -5,7 +5,7 @@ import { NOTIFICATION_DISCLOSURE_VERSION } from '../core/notification-metadata.m
 const q = (value) => value;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const isCanonicalIsoTimestamp = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
-const hasCurrentPrivacyNotice = ({version,acceptedAt,requiredVersion,now}) => typeof requiredVersion === 'string' && requiredVersion.trim().length > 0 &&
+export const hasCurrentPrivacyNotice = ({version,acceptedAt,requiredVersion,now}) => typeof requiredVersion === 'string' && requiredVersion.trim().length > 0 &&
   version === requiredVersion && isCanonicalIsoTimestamp(acceptedAt) && Date.parse(acceptedAt) <= Date.parse(now) + 5 * 60 * 1000;
 export function decodePageCursor(cursor) {
   if (cursor == null || cursor === '') return null;
@@ -25,7 +25,7 @@ export function encodePageCursor(row, timestampColumn) {
 }
 const mapDevice = (row) => row && ({
   id: row.id, accountId: row.account_id, installationId: row.installation_id,
-  name: row.label, label: row.label, manufacturer: row.manufacturer, model: row.model,
+  name: row.label, label: row.label, assetCode: row.asset_code ?? null, manufacturer: row.manufacturer, model: row.model,
   androidVersion: row.android_version, androidSdk: row.android_sdk, appVersion: row.app_version, status: row.status,
   lastSeenAt: row.last_seen_at, createdAt: row.created_at,
   batteryPercent: row.battery_percent == null ? null : Number(row.battery_percent),
@@ -44,18 +44,22 @@ export class PostgresRepository {
     catch (error) { await client.query('ROLLBACK'); throw error; }
     finally { client.release(); }
   }
-  async isActiveAccountMember({accountId,userId,role}) {
+  async isActiveAccountMember({accountId,userId,role,credentialVersion}) {
+    if(role!=='owner'&&(!['admin','reader'].includes(role)||typeof credentialVersion!=='string'))return false;
     const {rows}=await this.pool.query(`SELECT 1 FROM devicecontrol.accounts a JOIN devicecontrol.account_members m ON m.account_id=a.id
-      WHERE a.id=$1 AND a.status='active' AND a.deleted_at IS NULL AND (m.role='owner' OR a.deletion_requested_at IS NULL)
-        AND m.user_id=$2 AND m.role=$3`,[accountId,userId,role]); return rows.length>0;
+      LEFT JOIN devicecontrol.account_member_credentials c ON c.account_id=m.account_id AND c.user_id=m.user_id AND c.role=m.role
+      WHERE a.id=$1 AND a.status='active' AND a.deleted_at IS NULL AND m.user_id=$2 AND m.role=$3
+        AND ($3='owner' OR a.deletion_requested_at IS NULL)
+        AND ($3='owner' OR to_char(c.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')=$4)`,[accountId,userId,role,credentialVersion??null]); return rows.length>0;
   }
   async findAccountMemberCredential({accountId,username}) {
     const normalized=String(username??'').toLowerCase();
-    const {rows}=await this.pool.query(`SELECT m.user_id,m.role,c.username,c.password_hash
+    const {rows}=await this.pool.query(`SELECT m.user_id,m.role,c.username,c.password_hash,
+        to_char(c.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS credential_version
       FROM devicecontrol.accounts a JOIN devicecontrol.account_members m ON m.account_id=a.id
       JOIN devicecontrol.account_member_credentials c ON c.account_id=m.account_id AND c.user_id=m.user_id AND c.role=m.role
       WHERE a.id=$1 AND a.status='active' AND a.deleted_at IS NULL AND a.deletion_requested_at IS NULL AND m.role IN ('admin','reader') AND c.username=$2 LIMIT 1`,[accountId,normalized]);
-    const row=rows[0];return row?{userId:row.user_id,role:row.role,username:row.username,passwordHash:row.password_hash}:null;
+    const row=rows[0];return row?{userId:row.user_id,role:row.role,username:row.username,passwordHash:row.password_hash,credentialVersion:row.credential_version}:null;
   }
   async listAccountMembers({accountId,actorUserId}) {
     const {rows}=await this.pool.query(`SELECT m.user_id,m.role,m.created_at,c.username,c.updated_at credential_updated_at
@@ -83,7 +87,8 @@ export class PostgresRepository {
         if(!membership.rowCount)return {status:'owner_protected'};
         await c.query(`INSERT INTO devicecontrol.account_member_credentials(account_id,user_id,role,username,password_hash,created_at,updated_at)
           VALUES($1,$2,$3,$4,$5,$6,$6) ON CONFLICT(account_id,user_id) DO UPDATE SET
-          role=EXCLUDED.role,username=EXCLUDED.username,password_hash=EXCLUDED.password_hash,updated_at=EXCLUDED.updated_at`,
+          role=EXCLUDED.role,username=EXCLUDED.username,password_hash=EXCLUDED.password_hash,
+          updated_at=GREATEST(EXCLUDED.updated_at,devicecontrol.account_member_credentials.updated_at+interval '1 microsecond')`,
         [accountId,userId,role,username,nextHash,now]);
         const created=!prior.rowCount;
         await c.query(`INSERT INTO devicecontrol.security_audit_events(id,account_id,actor_type,actor_id,action,target_type,target_id,outcome,safe_metadata,created_at)
@@ -172,7 +177,7 @@ export class PostgresRepository {
     });
   }
   async enrollPasswordAuthenticatedDeviceAtomically(input) {
-    if(!hasCurrentPrivacyNotice({version:input.privacyNoticeVersion,acceptedAt:input.privacyNoticeAcceptedAt,requiredVersion:input.requiredPrivacyNoticeVersion??'privacy-notice-v2',now:input.now}))return {status:'privacy_notice_required'};
+    if(!hasCurrentPrivacyNotice({version:input.privacyNoticeVersion,acceptedAt:input.privacyNoticeAcceptedAt,requiredVersion:input.requiredPrivacyNoticeVersion??'privacy-notice-v3',now:input.now}))return {status:'privacy_notice_required'};
     return this.transaction(async(c)=>{
       const owner=await c.query("SELECT a.id FROM devicecontrol.accounts a JOIN devicecontrol.account_members m ON m.account_id=a.id WHERE a.id=$1 AND a.status='active' AND a.deleted_at IS NULL AND a.deletion_requested_at IS NULL AND m.user_id=$2 AND m.role='owner' FOR UPDATE OF a",[input.accountId,input.userId]);
       if(!owner.rowCount)return {status:'unavailable'};
@@ -213,7 +218,7 @@ export class PostgresRepository {
     });
   }
   async redeemEnrollmentChallengeAtomically(input) {
-    if(!hasCurrentPrivacyNotice({version:input.privacyNoticeVersion,acceptedAt:input.privacyNoticeAcceptedAt,requiredVersion:input.requiredPrivacyNoticeVersion??'privacy-notice-v2',now:input.now}))return {status:'privacy_notice_required'};
+    if(!hasCurrentPrivacyNotice({version:input.privacyNoticeVersion,acceptedAt:input.privacyNoticeAcceptedAt,requiredVersion:input.requiredPrivacyNoticeVersion??'privacy-notice-v3',now:input.now}))return {status:'privacy_notice_required'};
     return this.transaction(async (c) => {
       const hint = await c.query('SELECT account_id FROM devicecontrol.enrollment_challenges WHERE challenge_hash=$1', [input.challengeHash]);
       const hintedAccountId=hint.rows[0]?.account_id;
@@ -311,6 +316,26 @@ export class PostgresRepository {
   async findDeviceById(deviceId) {
     const {rows}=await this.pool.query('SELECT * FROM devicecontrol.devices WHERE id=$1',[deviceId]); return mapDevice(rows[0]);
   }
+  async updateDeviceAssetCodeAtomically({accountId,deviceId,assetCode,userId}) {
+    try {
+      return await this.transaction(async(c)=>{
+        const account=await c.query("SELECT id FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR SHARE",[accountId]);
+        if(!account.rowCount)return {status:'not_found'};
+        const owner=await c.query("SELECT 1 FROM devicecontrol.account_members WHERE account_id=$1 AND user_id=$2 AND role='owner' FOR SHARE",[accountId,userId]);
+        if(!owner.rowCount)return {status:'forbidden'};
+        const device=await c.query("SELECT id FROM devicecontrol.devices WHERE id=$1 AND account_id=$2 AND status<>'deleted' FOR UPDATE",[deviceId,accountId]);
+        if(!device.rowCount)return {status:'not_found'};
+        const updated=await c.query('UPDATE devicecontrol.devices SET asset_code=$3 WHERE id=$1 AND account_id=$2 RETURNING asset_code',[deviceId,accountId,assetCode]);
+        if(!updated.rowCount)return {status:'not_found'};
+        await c.query(`INSERT INTO devicecontrol.security_audit_events(id,account_id,actor_type,actor_id,action,target_type,target_id,outcome,safe_metadata)
+          VALUES($1,$2,'user',$3,'device.asset_code.updated','device',$4,'success',jsonb_build_object('asset_code',$5::text))`,[randomUUID(),accountId,userId,deviceId,assetCode]);
+        return {status:'updated',assetCode:updated.rows[0].asset_code};
+      });
+    } catch(error) {
+      if(error?.code==='23505'&&error?.constraint==='devices_account_asset_code_uq')return {status:'conflict'};
+      throw error;
+    }
+  }
   async getDeviceSyncSettings({accountId,deviceId}) {
     const {rows}=await this.pool.query("SELECT sync_interval_minutes,sync_requested_at FROM devicecontrol.devices WHERE id=$1 AND account_id=$2 AND status='active'",[deviceId,accountId]);
     const row=rows[0]; return row?{syncIntervalMinutes:Number(row.sync_interval_minutes),syncRequestedAt:row.sync_requested_at??null}:null;
@@ -348,7 +373,7 @@ export class PostgresRepository {
       const row=updated.rows[0]; return {status:'requested',syncIntervalMinutes:Number(row.sync_interval_minutes),syncRequestedAt:row.sync_requested_at};
     });
   }
-  async saveDevicePushToken({accountId,deviceId,sealedToken,now=new Date().toISOString(),requiredPrivacyNoticeVersion='privacy-notice-v2',requiredDeviceConsentVersion='device-consent-v1',requiredOwnerGrantVersion='owner-grant-v1'}) {
+  async saveDevicePushToken({accountId,deviceId,sealedToken,now=new Date().toISOString(),requiredPrivacyNoticeVersion='privacy-notice-v3',requiredDeviceConsentVersion='device-consent-v1',requiredOwnerGrantVersion='owner-grant-v1'}) {
     return this.transaction(async(c)=>{
       const account=await c.query("SELECT id,collection_paused_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR SHARE",[accountId]);
       if(!account.rowCount)return {status:'not_found'};
@@ -359,7 +384,7 @@ export class PostgresRepository {
       const capability=await c.query(`SELECT g.capability FROM devicecontrol.capability_grants g
         JOIN devicecontrol.device_consent_receipts co ON co.device_id=g.device_id AND co.capability=g.capability
         WHERE g.device_id=$1 AND g.enabled=true AND co.enabled=true AND g.grant_version=$2 AND
-          co.consent_version=CASE WHEN g.capability='selected_notification_metadata' THEN 'notification-metadata-v1' ELSE $3 END AND
+          co.consent_version=CASE WHEN g.capability='selected_notification_metadata' THEN 'notification-metadata-v2' ELSE $3 END AND
           ((g.capability='device_health' AND co.os_permission_state='not_required') OR
            (g.capability='selected_notification_metadata' AND co.os_permission_state='granted'))
         FOR UPDATE OF g,co`,[deviceId,requiredOwnerGrantVersion,requiredDeviceConsentVersion]);
@@ -379,7 +404,7 @@ export class PostgresRepository {
     const result=await this.pool.query('DELETE FROM devicecontrol.device_push_tokens WHERE device_id=$1 AND account_id=$2',[deviceId,accountId]);
     return {status:result.rowCount?'removed':'not_found'};
   }
-  async getDevicePrivacyNotice({accountId,deviceId,requiredVersion='privacy-notice-v2'}) {
+  async getDevicePrivacyNotice({accountId,deviceId,requiredVersion='privacy-notice-v3'}) {
     const {rows}=await this.pool.query(`SELECT privacy_notice_version,privacy_notice_accepted_at
       FROM devicecontrol.devices WHERE id=$1 AND account_id=$2 AND status='active'`,[deviceId,accountId]);
     const row=rows[0];
@@ -387,7 +412,7 @@ export class PostgresRepository {
     return {requiredVersion,acceptedVersion:row.privacy_notice_version??null,acceptedAt:row.privacy_notice_accepted_at??null,
       current:row.privacy_notice_version===requiredVersion&&row.privacy_notice_accepted_at!=null};
   }
-  async recordDevicePrivacyNoticeReceiptAtomically({accountId,deviceId,version,acceptedAt,requiredVersion='privacy-notice-v2',receivedAt=new Date().toISOString()}) {
+  async recordDevicePrivacyNoticeReceiptAtomically({accountId,deviceId,version,acceptedAt,requiredVersion='privacy-notice-v3',receivedAt=new Date().toISOString()}) {
     if(typeof requiredVersion!=='string'||!requiredVersion.trim()||version!==requiredVersion||!isCanonicalIsoTimestamp(acceptedAt)||!isCanonicalIsoTimestamp(receivedAt))return {status:'invalid'};
     return this.transaction(async(c)=>{
       const account=await c.query("SELECT id FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR SHARE",[accountId]);
@@ -410,16 +435,17 @@ export class PostgresRepository {
       return {status:'accepted',version:row.privacy_notice_version,acceptedAt:row.privacy_notice_accepted_at,unchanged:false};
     });
   }
-  async updateDeviceHeartbeat({accountId,deviceId,health,receivedAt,requiredPrivacyNoticeVersion='privacy-notice-v2'}) {
+  async updateDeviceHeartbeat({accountId,deviceId,health,receivedAt,requiredPrivacyNoticeVersion='privacy-notice-v3',requiredDeviceConsentVersion='device-consent-v1',requiredOwnerGrantVersion='owner-grant-v1'}) {
     return this.transaction(async(c)=>{
-      const account=await c.query("SELECT collection_paused_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR SHARE",[accountId]);
+      const account=await c.query("SELECT collection_paused_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deleted_at IS NULL AND deletion_requested_at IS NULL FOR SHARE",[accountId]);
       if(!account.rowCount)return {status:'not_found'};
       if(account.rows[0].collection_paused_at)return {status:'paused'};
       const d=await c.query("SELECT last_heartbeat_sequence,manufacturer,model,android_version,android_sdk,app_version,privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE id=$1 AND account_id=$2 AND status='active' FOR UPDATE",[deviceId,accountId]);
       if(!d.rowCount)return {status:'not_found'};
-      if(d.rows[0].privacy_notice_version!==requiredPrivacyNoticeVersion||d.rows[0].privacy_notice_accepted_at==null)return {status:'privacy_notice_required'};
-      const gate=await c.query("SELECT g.enabled grant_enabled,c.enabled consent_enabled,c.os_permission_state FROM devicecontrol.capability_grants g JOIN devicecontrol.device_consent_receipts c ON c.device_id=g.device_id AND c.capability=g.capability WHERE g.device_id=$1 AND g.capability='device_health' FOR UPDATE OF g,c",[deviceId]);
-      if(!gate.rowCount||!gate.rows[0].grant_enabled||!gate.rows[0].consent_enabled||gate.rows[0].os_permission_state!=='not_required')return {status:'rejected'};
+      const acceptedAt=d.rows[0].privacy_notice_accepted_at instanceof Date?d.rows[0].privacy_notice_accepted_at.toISOString():d.rows[0].privacy_notice_accepted_at;
+      if(!hasCurrentPrivacyNotice({version:d.rows[0].privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now:new Date(receivedAt).toISOString()}))return {status:'privacy_notice_required'};
+      const gate=await c.query("SELECT g.enabled grant_enabled,g.grant_version,c.enabled consent_enabled,c.consent_version,c.os_permission_state FROM devicecontrol.capability_grants g JOIN devicecontrol.device_consent_receipts c ON c.device_id=g.device_id AND c.capability=g.capability WHERE g.device_id=$1 AND g.capability='device_health' FOR UPDATE OF g,c",[deviceId]);
+      if(!gate.rowCount||!gate.rows[0].grant_enabled||gate.rows[0].grant_version!==requiredOwnerGrantVersion||!gate.rows[0].consent_enabled||gate.rows[0].consent_version!==requiredDeviceConsentVersion||gate.rows[0].os_permission_state!=='not_required')return {status:'rejected'};
       const duplicate=await c.query('SELECT 1 FROM devicecontrol.device_snapshots WHERE device_id=$1 AND request_id=$2',[deviceId,health.requestId]);if(duplicate.rowCount)return {status:'duplicate'};
       if(health.sequence<=Number(d.rows[0].last_heartbeat_sequence))return {status:'stale'};
       const info=health.deviceInfo;
@@ -428,12 +454,12 @@ export class PostgresRepository {
       if(info)await c.query('UPDATE devicecontrol.devices SET manufacturer=$2,model=$3,android_version=$4,android_sdk=$5,app_version=$6 WHERE id=$1',
         [deviceId,info.manufacturer,info.model,info.androidVersion,info.androidSdk,info.appVersion]);
       await c.query(`INSERT INTO devicecontrol.device_snapshots(id,device_id,request_id,sequence,observed_at,battery_percent,charging,network_transport,app_health,received_at,manufacturer,model,android_version,android_sdk,app_version)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,[randomUUID(),deviceId,health.requestId,health.sequence,health.observedAt,health.batteryPercent??null,health.charging??null,health.networkTransport,health.appHealth,receivedAt,metadata.manufacturer,metadata.model,metadata.androidVersion,metadata.androidSdk,metadata.appVersion]);
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,[randomUUID(),deviceId,health.requestId,health.sequence,health.observedAt,health.batteryPercent??null,health.charging??null,null,null,receivedAt,metadata.manufacturer,metadata.model,metadata.androidVersion,metadata.androidSdk,metadata.appVersion]);
       await c.query('UPDATE devicecontrol.devices SET last_heartbeat_sequence=$2,last_seen_at=$3 WHERE id=$1',[deviceId,health.sequence,receivedAt]); return {status:'accepted'};
     });
   }
-  async getDeviceCapabilities({accountId,deviceId}) {
-    const {rows}=await this.pool.query(`SELECT caps.capability,COALESCE(g.enabled,false) owner_grant_enabled,COALESCE(g.version,0) grant_version,g.grant_version disclosure_version,
+  async getDeviceCapabilities({accountId,deviceId,requiredOwnerGrantVersion='owner-grant-v1',requiredDeviceConsentVersion='device-consent-v1',requiredNotificationConsentVersion=NOTIFICATION_DISCLOSURE_VERSION,requiredPrivacyNoticeVersion='privacy-notice-v3'}) {
+    const {rows}=await this.pool.query(`SELECT caps.capability,d.privacy_notice_version,d.privacy_notice_accepted_at,COALESCE(g.enabled,false) owner_grant_enabled,COALESCE(g.version,0) grant_version,g.grant_version disclosure_version,
       COALESCE(c.enabled,false) device_consent_enabled,c.consent_version,c.state_version,c.os_permission_state,c.user_action_at,c.received_at
       FROM devicecontrol.devices d CROSS JOIN (VALUES('device_health'),('installed_app_inventory'),('location'),('selected_notification_metadata'),('user_selected_files')) caps(capability)
       LEFT JOIN devicecontrol.capability_grants g ON g.device_id=d.id AND g.capability=caps.capability
@@ -441,21 +467,35 @@ export class PostgresRepository {
       WHERE d.id=$1 AND d.account_id=$2 ORDER BY caps.capability`,[deviceId,accountId]);
     return rows.map((r)=>{
       const ownerGrantEnabled=r.owner_grant_enabled===true;
+      const ownerGrantVersionCurrent=r.disclosure_version===requiredOwnerGrantVersion;
       const deviceConsentEnabled=r.device_consent_enabled===true;
+      const acceptedConsentVersion=r.capability==='selected_notification_metadata'?requiredNotificationConsentVersion:requiredDeviceConsentVersion;
+      const consentVersionCurrent=r.consent_version===acceptedConsentVersion;
+      const acceptedAt=r.privacy_notice_accepted_at instanceof Date?r.privacy_notice_accepted_at.toISOString():r.privacy_notice_accepted_at;
+      const privacyNoticeCurrent=hasCurrentPrivacyNotice({version:r.privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now:new Date().toISOString()});
       const permission=r.os_permission_state??'unknown';
       const permissionRequired=['location','selected_notification_metadata'].includes(r.capability);
-      const state=!ownerGrantEnabled?'revoked':!deviceConsentEnabled?'disabled':permissionRequired&&permission==='denied'?'permission_denied':permissionRequired&&permission!=='granted'?'pending_permission':!permissionRequired&&permission!=='not_required'?'pending_permission':'enabled';
-      return {capability:r.capability,enabled:ownerGrantEnabled&&deviceConsentEnabled&&state==='enabled',deviceConsentEnabled,ownerGrantEnabled,grantVersion:Number(r.grant_version??0),grantDisclosureVersion:r.disclosure_version??null,consentVersion:r.consent_version??null,osPermissionState:permission,state,version:Number(r.state_version??0),updatedAt:r.received_at??null,userActionAt:r.user_action_at??null};
+      const state=!ownerGrantEnabled?'revoked':!deviceConsentEnabled?'disabled':!ownerGrantVersionCurrent||!consentVersionCurrent||!privacyNoticeCurrent?'expired':permissionRequired&&permission==='denied'?'permission_denied':permissionRequired&&permission!=='granted'?'pending_permission':!permissionRequired&&permission!=='not_required'?'pending_permission':'enabled';
+      return {capability:r.capability,enabled:ownerGrantEnabled&&ownerGrantVersionCurrent&&deviceConsentEnabled&&consentVersionCurrent&&privacyNoticeCurrent&&state==='enabled',deviceConsentEnabled,ownerGrantEnabled,grantVersion:Number(r.grant_version??0),grantDisclosureVersion:r.disclosure_version??null,consentVersion:r.consent_version??null,acceptedConsentVersion,consentCurrent:deviceConsentEnabled&&consentVersionCurrent,privacyNoticeCurrent,osPermissionState:permission,state,version:Number(r.state_version??0),updatedAt:r.received_at??null,userActionAt:r.user_action_at??null};
     });
   }
-  async getOwnerDeviceCapabilities({accountId,deviceId}) {
+  async getOwnerDeviceCapabilities({accountId,deviceId,requiredOwnerGrantVersion='owner-grant-v1',requiredDeviceConsentVersion='device-consent-v1',requiredNotificationConsentVersion='notification-metadata-v2',requiredPrivacyNoticeVersion='privacy-notice-v3'}) {
     const {rows}=await this.pool.query(`SELECT caps.capability,COALESCE(g.enabled,false) enabled,COALESCE(g.version,0) version,g.grant_version,c.consent_version,
-      COALESCE(c.enabled,false) consent_enabled,c.state_version,c.os_permission_state
+      COALESCE(c.enabled,false) consent_enabled,c.state_version,c.os_permission_state,d.privacy_notice_version,d.privacy_notice_accepted_at
       FROM devicecontrol.devices d CROSS JOIN (VALUES('device_health'),('installed_app_inventory'),('location'),('selected_notification_metadata'),('user_selected_files')) caps(capability)
       LEFT JOIN devicecontrol.capability_grants g ON g.device_id=d.id AND g.capability=caps.capability
       LEFT JOIN devicecontrol.device_consent_receipts c ON c.device_id=d.id AND c.capability=caps.capability
       WHERE d.id=$1 AND d.account_id=$2 ORDER BY caps.capability`,[deviceId,accountId]);
-    return rows.map((r)=>({capability:r.capability,enabled:r.enabled===true,version:Number(r.version??0),grantVersion:r.grant_version??null,consentVersion:r.consent_version??null,consentEnabled:r.consent_enabled===true,stateVersion:Number(r.state_version??0),osPermissionState:r.os_permission_state??'unknown'}));
+    return rows.map((r)=>{
+      const acceptedConsentVersion=r.capability==='selected_notification_metadata'?requiredNotificationConsentVersion:requiredDeviceConsentVersion;
+      const grantCurrent=r.grant_version===requiredOwnerGrantVersion;
+      const consentCurrent=r.consent_version===acceptedConsentVersion;
+      const acceptedAt=r.privacy_notice_accepted_at instanceof Date?r.privacy_notice_accepted_at.toISOString():r.privacy_notice_accepted_at;
+      const privacyNoticeCurrent=hasCurrentPrivacyNotice({version:r.privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now:new Date().toISOString()});
+      const osPermissionState=r.os_permission_state??'unknown';
+      const state=r.enabled!==true?'revoked':!grantCurrent?'expired':r.consent_enabled!==true?'disabled':!consentCurrent||!privacyNoticeCurrent?'expired':r.capability==='selected_notification_metadata'&&osPermissionState==='denied'?'permission_denied':r.capability==='selected_notification_metadata'&&osPermissionState!=='granted'?'pending_permission':'enabled';
+      return {capability:r.capability,enabled:r.enabled===true&&grantCurrent,version:Number(r.version??0),grantVersion:r.grant_version??null,consentVersion:r.consent_version??null,acceptedConsentVersion,consentEnabled:r.consent_enabled===true,consentCurrent,privacyNoticeCurrent,state,stateVersion:Number(r.state_version??0),osPermissionState};
+    });
   }
   async getCapabilityGrant({accountId,deviceId,capability}) {
     const {rows}=await this.pool.query(`SELECT g.enabled,g.version,g.grant_version,c.consent_version,c.enabled consent_enabled,c.state_version,c.os_permission_state
@@ -463,7 +503,7 @@ export class PostgresRepository {
       LEFT JOIN devicecontrol.device_consent_receipts c ON c.device_id=d.id AND c.capability=$3
       WHERE d.id=$1 AND d.account_id=$2`,[deviceId,accountId,capability]);const r=rows[0];return r&&{enabled:r.enabled??false,version:r.version??0,grantVersion:r.grant_version,consentVersion:r.consent_version,consentEnabled:r.consent_enabled??false,stateVersion:r.state_version??0,osPermissionState:r.os_permission_state??'unknown'};
   }
-  async updateDeviceConsent({accountId,deviceId,capability,update,receivedAt,requiredPrivacyNoticeVersion='privacy-notice-v2'}) {
+  async updateDeviceConsent({accountId,deviceId,capability,update,receivedAt,requiredPrivacyNoticeVersion='privacy-notice-v3'}) {
     return this.transaction(async(c)=>{
       const account=await c.query("SELECT collection_paused_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR SHARE",[accountId]);
       if(!account.rowCount)return {status:'not_found'};
@@ -549,13 +589,13 @@ export class PostgresRepository {
   }
   async getCapabilityGate({accountId,deviceId,capability}) {
     const {rows}=await this.pool.query(`SELECT d.status device_status,(a.collection_paused_at IS NOT NULL OR a.deletion_requested_at IS NOT NULL OR a.status<>'active') account_paused,
-      g.id capability_grant_id,g.enabled owner_grant_enabled,g.version grant_version,
+      g.id capability_grant_id,g.enabled owner_grant_enabled,g.version grant_version,g.grant_version grant_disclosure_version,
       c.enabled device_consent_enabled,c.consent_version,c.os_permission_state reported_os_permission_state
       FROM devicecontrol.devices d JOIN devicecontrol.accounts a ON a.id=d.account_id
       LEFT JOIN devicecontrol.capability_grants g ON g.device_id=d.id AND g.capability=$3
       LEFT JOIN devicecontrol.device_consent_receipts c ON c.device_id=d.id AND c.capability=$3
       WHERE d.id=$2 AND d.account_id=$1`,[accountId,deviceId,capability]);
-    const r=rows[0]; return r&&{deviceStatus:r.device_status,accountPaused:r.account_paused===true,capabilityGrantId:r.capability_grant_id,ownerGrantEnabled:r.owner_grant_enabled===true,grantVersion:r.grant_version,deviceConsentEnabled:r.device_consent_enabled===true,consentVersion:r.consent_version,reportedOsPermissionState:r.reported_os_permission_state};
+    const r=rows[0]; return r&&{deviceStatus:r.device_status,accountPaused:r.account_paused===true,capabilityGrantId:r.capability_grant_id,ownerGrantEnabled:r.owner_grant_enabled===true,grantVersion:r.grant_version,grantDisclosureVersion:r.grant_disclosure_version,deviceConsentEnabled:r.device_consent_enabled===true,consentVersion:r.consent_version,reportedOsPermissionState:r.reported_os_permission_state};
   }
   async getInstalledAppsGate(args) { return this.getCapabilityGate(args); }
   async getNotificationGate(args) {
@@ -599,19 +639,20 @@ export class PostgresRepository {
       await c.query('UPDATE devicecontrol.devices SET last_installed_apps_sequence=$2,last_seen_at=$3 WHERE id=$1',[deviceId,snapshot.sequence,receivedAt]); return {status:'accepted'};
     });
   }
-  async ingestNotificationMetadataAtomically({accountId,deviceId,events,expectedGrantVersion,expectedConsentVersion,expectedAllowlistVersion,receivedAt,requiredPrivacyNoticeVersion='privacy-notice-v2'}) {
+  async ingestNotificationMetadataAtomically({accountId,deviceId,events,expectedGrantVersion,expectedGrantDisclosureVersion='owner-grant-v1',expectedConsentVersion,expectedAcceptedConsentVersion='notification-metadata-v2',expectedAllowlistVersion,receivedAt,requiredPrivacyNoticeVersion='privacy-notice-v3'}) {
     return this.transaction(async(c)=>{
       const account=await c.query("SELECT collection_paused_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR SHARE",[accountId]);
       if(!account.rowCount)return {status:'rejected'};
       if(account.rows[0].collection_paused_at)return {status:'paused'};
-      const {rows}=await c.query(`SELECT d.status device_status,d.last_notification_sequence,d.privacy_notice_version,d.privacy_notice_accepted_at,g.enabled grant_enabled,g.version grant_version,
+      const {rows}=await c.query(`SELECT d.status device_status,d.last_notification_sequence,d.privacy_notice_version,d.privacy_notice_accepted_at,g.enabled grant_enabled,g.version grant_version,g.grant_version grant_disclosure_version,
         co.enabled consent_enabled,co.consent_version,co.os_permission_state,n.packages,n.version allowlist_version
         FROM devicecontrol.devices d JOIN devicecontrol.capability_grants g ON g.device_id=d.id AND g.capability='selected_notification_metadata'
         JOIN devicecontrol.device_consent_receipts co ON co.device_id=d.id AND co.capability='selected_notification_metadata'
         JOIN devicecontrol.notification_app_allowlists n ON n.device_id=d.id
         WHERE d.id=$1 AND d.account_id=$2 FOR UPDATE OF d,g,co,n`,[deviceId,accountId]);
-      const r=rows[0]; if(!r||r.device_status!=='active'||!r.grant_enabled||!r.consent_enabled||r.os_permission_state!=='granted'||r.grant_version!==expectedGrantVersion||r.consent_version!==expectedConsentVersion||r.allowlist_version!==expectedAllowlistVersion)return {status:'rejected'};
-      if(r.privacy_notice_version!==requiredPrivacyNoticeVersion||r.privacy_notice_accepted_at==null)return {status:'privacy_notice_required'};
+      const r=rows[0]; if(!r||r.device_status!=='active'||!r.grant_enabled||!r.consent_enabled||r.os_permission_state!=='granted'||r.grant_version!==expectedGrantVersion||r.grant_disclosure_version!==expectedGrantDisclosureVersion||r.consent_version!==expectedConsentVersion||r.consent_version!==expectedAcceptedConsentVersion||r.allowlist_version!==expectedAllowlistVersion)return {status:'rejected'};
+      const acceptedAt=r.privacy_notice_accepted_at instanceof Date?r.privacy_notice_accepted_at.toISOString():r.privacy_notice_accepted_at;
+      if(!hasCurrentPrivacyNotice({version:r.privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now:new Date().toISOString()}))return {status:'privacy_notice_required'};
       const allowed=new Set(r.packages);let sequence=Number(r.last_notification_sequence),accepted=0,duplicates=0;const pending=[];
       for(const event of events){
         const duplicate=await c.query('SELECT 1 FROM devicecontrol.notification_metadata_events WHERE device_id=$1 AND event_id=$2',[deviceId,event.eventId]);
@@ -653,15 +694,17 @@ export class PostgresRepository {
     return {items:rows.map(r=>({id:r.id,actorType:r.actor_type,actorId:r.actor_id,action:r.action,targetType:r.target_type,targetId:r.target_id,outcome:r.outcome,metadata:r.safe_metadata,createdAt:r.created_at})),nextCursor:rows.length===pageLimit?encodePageCursor(rows.at(-1),'cursor_at'):null};
   }
   async listNotificationMetadata({accountId,deviceId,limit=25,cursor=null,packageName=null,from=null,to=null,search=null,
-    requiredOwnerGrantVersion='owner-grant-v1',requiredConsentVersion=NOTIFICATION_DISCLOSURE_VERSION,requiredPrivacyNoticeVersion='privacy-notice-v2'}) {
+    requiredOwnerGrantVersion='owner-grant-v1',requiredConsentVersion=NOTIFICATION_DISCLOSURE_VERSION,requiredPrivacyNoticeVersion='privacy-notice-v3'}) {
     const pageLimit=Math.min(100,Math.max(1,limit)); const after=decodePageCursor(cursor);
     return this.transaction(async(client)=>{
       // Acquire locks in the same account -> device -> grant -> consent -> allowlist order
       // used by the corresponding mutation paths, so a revocation cannot race this read.
       const account=await client.query("SELECT id FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deleted_at IS NULL AND deletion_requested_at IS NULL AND collection_paused_at IS NULL FOR SHARE",[accountId]);
       if(!account.rowCount)return {authorized:false,items:[],nextCursor:null};
-      const device=await client.query("SELECT id FROM devicecontrol.devices WHERE id=$1 AND account_id=$2 AND status='active' AND privacy_notice_version=$3 AND privacy_notice_accepted_at IS NOT NULL FOR SHARE",[deviceId,accountId,requiredPrivacyNoticeVersion]);
+      const device=await client.query("SELECT id,privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE id=$1 AND account_id=$2 AND status='active' FOR SHARE",[deviceId,accountId]);
       if(!device.rowCount)return {authorized:false,items:[],nextCursor:null};
+      const acceptedAt=device.rows[0].privacy_notice_accepted_at instanceof Date?device.rows[0].privacy_notice_accepted_at.toISOString():device.rows[0].privacy_notice_accepted_at;
+      if(!hasCurrentPrivacyNotice({version:device.rows[0].privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now:new Date().toISOString()}))return {authorized:false,items:[],nextCursor:null};
       const grant=await client.query("SELECT enabled FROM devicecontrol.capability_grants WHERE device_id=$1 AND capability='selected_notification_metadata' AND enabled=true AND grant_version=$2 FOR SHARE",[deviceId,requiredOwnerGrantVersion]);
       if(!grant.rowCount)return {authorized:false,items:[],nextCursor:null};
       const consent=await client.query("SELECT enabled FROM devicecontrol.device_consent_receipts WHERE device_id=$1 AND capability='selected_notification_metadata' AND enabled=true AND consent_version=$2 AND os_permission_state='granted' FOR SHARE",[deviceId,requiredConsentVersion]);
@@ -708,13 +751,34 @@ export class PostgresRepository {
       AND ($3::timestamptz IS NULL OR (f.created_at,f.id)<($3::timestamptz,$4::uuid)) ORDER BY f.created_at DESC,f.id DESC LIMIT $5`,[deviceId,accountId,after?.at??null,after?.id??null,pageLimit]);
     return {items:rows.map(r=>({id:r.id,displayName:r.display_name,mimeType:r.mime_type,sizeBytes:Number(r.size_bytes),sha256:r.sha256,scanStatus:r.scan_status,createdAt:r.created_at})),nextCursor:rows.length===pageLimit?encodePageCursor(rows.at(-1),'cursor_at'):null};
   }
-  async getNotificationAppAllowlist({accountId,deviceId}) {
-    const {rows}=await this.pool.query(`SELECT n.packages,n.version,n.grant_version,n.updated_at,d.last_seen_at,
-      (SELECT max(e.received_at) FROM devicecontrol.notification_metadata_events e WHERE e.device_id=d.id) last_notification_at,
-      (SELECT count(*)::int FROM devicecontrol.notification_metadata_events e WHERE e.device_id=d.id AND e.received_at>=now()-interval '30 days') event_count
-      FROM devicecontrol.devices d LEFT JOIN devicecontrol.notification_app_allowlists n ON n.device_id=d.id
-      WHERE d.id=$1 AND d.account_id=$2`,[deviceId,accountId]);
-    const r=rows[0]; return r&&{packages:r.packages??[],enabled:Array.isArray(r.packages)&&r.packages.length>0,version:Number(r.version??0),grantVersion:r.grant_version??'notification-metadata-v1',updatedAt:r.updated_at??null,lastNotificationAt:r.last_notification_at,eventCount:Number(r.event_count??0)};
+  async getNotificationAppAllowlist({accountId,deviceId,requiredOwnerGrantVersion='owner-grant-v1',requiredConsentVersion=NOTIFICATION_DISCLOSURE_VERSION,requiredAllowlistVersion=NOTIFICATION_DISCLOSURE_VERSION,requiredPrivacyNoticeVersion='privacy-notice-v3'}) {
+    return this.transaction(async(client)=>{
+      // Serialize this summary read with grant/consent/notice revocation in the
+      // same account -> device -> grant -> consent -> allowlist order as history.
+      const account=await client.query('SELECT status,deleted_at,deletion_requested_at,collection_paused_at FROM devicecontrol.accounts WHERE id=$1 FOR SHARE',[accountId]);
+      const a=account.rows[0]; if(!a)return null;
+      const device=await client.query('SELECT status,privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE id=$1 AND account_id=$2 FOR SHARE',[deviceId,accountId]);
+      const d=device.rows[0]; if(!d)return null;
+      const grant=await client.query("SELECT enabled,grant_version FROM devicecontrol.capability_grants WHERE device_id=$1 AND capability='selected_notification_metadata' FOR SHARE",[deviceId]);
+      const g=grant.rows[0];
+      const consent=await client.query("SELECT enabled,consent_version,os_permission_state FROM devicecontrol.device_consent_receipts WHERE device_id=$1 AND capability='selected_notification_metadata' FOR SHARE",[deviceId]);
+      const c=consent.rows[0];
+      const allowlist=await client.query('SELECT packages,version,grant_version,updated_at FROM devicecontrol.notification_app_allowlists WHERE device_id=$1 FOR SHARE',[deviceId]);
+      const n=allowlist.rows[0]; if(!n)return {packages:[],enabled:false,version:0,grantVersion:'notification-metadata-v2',updatedAt:null};
+      const acceptedAt=d.privacy_notice_accepted_at instanceof Date?d.privacy_notice_accepted_at.toISOString():d.privacy_notice_accepted_at;
+      const authorized=a.status==='active'&&a.deleted_at==null&&a.deletion_requested_at==null&&a.collection_paused_at==null&&
+        d.status==='active'&&hasCurrentPrivacyNotice({version:d.privacy_notice_version,acceptedAt,requiredVersion:requiredPrivacyNoticeVersion,now:new Date().toISOString()})&&
+        g?.enabled===true&&g.grant_version===requiredOwnerGrantVersion&&c?.enabled===true&&
+        c.consent_version===requiredConsentVersion&&c.os_permission_state==='granted'&&n.grant_version===requiredAllowlistVersion&&Array.isArray(n.packages)&&n.packages.length>0;
+      const value={packages:n.packages??[],enabled:Array.isArray(n.packages)&&n.packages.length>0,version:Number(n.version??0),grantVersion:n.grant_version??'notification-metadata-v2',updatedAt:n.updated_at??null};
+      if(authorized){
+        const stats=await client.query(`SELECT (SELECT max(e.received_at) FROM devicecontrol.notification_metadata_events e WHERE e.device_id=$1) last_notification_at,
+          (SELECT count(*)::int FROM devicecontrol.notification_metadata_events e WHERE e.device_id=$1 AND e.received_at>=now()-interval '30 days') event_count`,[deviceId]);
+        value.lastNotificationAt=stats.rows[0].last_notification_at??null;
+        value.eventCount=Number(stats.rows[0].event_count??0);
+      }
+      return value;
+    });
   }
   async deleteNotificationHistoryAtomically({accountId,deviceId,userId}) {
     return this.transaction(async(c)=>{

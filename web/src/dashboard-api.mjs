@@ -26,6 +26,8 @@ export function apiErrorMessage(status, code) {
   if (code === 'invalid_cursor') return 'نشانه صفحه‌بندی معتبر نیست؛ فهرست را تازه‌سازی کنید.';
   if (code === 'stale_collection_pause') return 'وضعیت مکث توسط نشست دیگری تغییر کرده است؛ وضعیت تازه‌سازی شد.';
   if (code === 'recent_authentication_required') return 'برای این عملیات حساس، احراز هویت تازه از طریق درگاه سازمانی لازم است.';
+  if (code === 'asset_code_conflict') return 'این کد دارایی قبلاً برای دستگاه دیگری در همین سازمان ثبت شده است.';
+  if (code === 'invalid_asset_code') return 'کد دارایی باید ۲ تا ۳۲ نویسه از حروف لاتین، عدد، خط تیره یا زیرخط باشد.';
   if (code === 'export_not_ready') return '\u062e\u0631\u0648\u062c\u06cc \u0647\u0646\u0648\u0632 \u0622\u0645\u0627\u062f\u0647 \u0646\u06cc\u0633\u062a\u061b \u0648\u0636\u0639\u06cc\u062a \u062f\u0631\u062e\u0648\u0627\u0633\u062a \u0631\u0627 \u06a9\u0645\u06cc \u0628\u0639\u062f \u062f\u0648\u0628\u0627\u0631\u0647 \u0628\u0631\u0631\u0633\u06cc \u06a9\u0646\u06cc\u062f.';
   if (code === 'upload_url_expiry_unknown') return '\u0632\u0645\u0627\u0646 \u0627\u0646\u0642\u0636\u0627\u06cc URL \u0628\u0627\u0631\u06af\u0630\u0627\u0631\u06cc \u0645\u0634\u062e\u0635 \u0646\u06cc\u0633\u062a\u061b \u062d\u0630\u0641 \u0627\u0645\u0646 \u0645\u062a\u0648\u0642\u0641 \u0634\u062f\u0647 \u0627\u0633\u062a.';
   if (code === 'upload_intent_invalidated_by_collection_pause') return '\u0628\u0627\u0631\u06af\u0630\u0627\u0631\u06cc \u0642\u0628\u0644 \u0627\u0632 \u0645\u06a9\u062b \u0633\u0631\u0627\u0633\u0631\u06cc \u0635\u0627\u062f\u0631 \u0634\u062f\u0647 \u0648 \u0627\u0639\u062a\u0628\u0627\u0631 \u0622\u0646 \u0644\u063a\u0648 \u0634\u062f\u0647 \u0627\u0633\u062a.';

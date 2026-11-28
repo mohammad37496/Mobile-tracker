@@ -20,6 +20,8 @@ const firebasePushTokensSql=await readFile(fileURLToPath(new URL('./migrations/0
 const notificationLifecycleSql=await readFile(fileURLToPath(new URL('./migrations/0014_notification_metadata_lifecycle.sql',import.meta.url)),'utf8');
 const devicePrivacyNoticeSql=await readFile(fileURLToPath(new URL('./migrations/0015_device_privacy_notice_receipts.sql',import.meta.url)),'utf8');
 const accountMemberCredentialsSql=await readFile(fileURLToPath(new URL('./migrations/0016_account_member_credentials.sql',import.meta.url)),'utf8');
+const deviceAssetCodesSql=await readFile(fileURLToPath(new URL('./migrations/0017_device_asset_codes.sql',import.meta.url)),'utf8');
+const notificationMetadataApprovalSql=await readFile(fileURLToPath(new URL('./migrations/0018_notification_metadata_approval_policy.sql',import.meta.url)),'utf8');
 const jobsRepository=await readFile(fileURLToPath(new URL('./data-request-repository.mjs',import.meta.url)),'utf8');
 const migrationRunner=await readFile(fileURLToPath(new URL('./migrate.mjs',import.meta.url)),'utf8');
 
@@ -190,6 +192,24 @@ test('account member credentials migration adds only hashed admin/reader credent
   assert.doesNotMatch(accountMemberCredentialsSql,/DROP\s+(SCHEMA|TABLE|INDEX)|TRUNCATE|DELETE\s+FROM|password\s+text/i);
   assert.match(accountMemberCredentialsSql,/^BEGIN;/i);
   assert.match(accountMemberCredentialsSql,/COMMIT;\s*$/i);
+});
+
+test('device asset-code migration adds a bounded unique per-account code without storing employee identity',()=>{
+  assert.match(deviceAssetCodesSql,/ADD COLUMN IF NOT EXISTS asset_code varchar\(32\)/i);
+  assert.match(deviceAssetCodesSql,/devices_asset_code_format_ck/i);
+  assert.match(deviceAssetCodesSql,/devices_account_asset_code_uq/i);
+  assert.match(deviceAssetCodesSql,/upper|asset_code/i);
+  assert.doesNotMatch(deviceAssetCodesSql,/DROP\s+(SCHEMA|TABLE|INDEX)|TRUNCATE|DELETE\s+FROM/i);
+  assert.match(deviceAssetCodesSql,/^BEGIN;/i);
+  assert.match(deviceAssetCodesSql,/COMMIT;\s*$/i);
+});
+
+test('notification approval-policy migration changes only the allowlist disclosure default and preserves old receipts as stale',()=>{
+  assert.match(notificationMetadataApprovalSql,/ALTER TABLE devicecontrol\.notification_app_allowlists/i);
+  assert.match(notificationMetadataApprovalSql,/ALTER COLUMN grant_version SET DEFAULT 'notification-metadata-v2'/i);
+  assert.doesNotMatch(notificationMetadataApprovalSql,/\bUPDATE\b|\bDELETE\b|\bDROP\b|\bTRUNCATE\b/i);
+  assert.match(notificationMetadataApprovalSql,/^BEGIN;/i);
+  assert.match(notificationMetadataApprovalSql,/COMMIT;\s*$/i);
 });
 
 test('migration runner serializes migrations, applies lexical filename order and rejects checksum drift',()=>{

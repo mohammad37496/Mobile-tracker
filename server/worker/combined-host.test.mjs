@@ -56,6 +56,9 @@ test('combined host limits owner credentials to API and storage credentials to w
     OBJECT_STORAGE_SECRET_ACCESS_KEY: 'storage-secret',
     FIREBASE_SERVICE_ACCOUNT_JSON: '{"private_key":"not-a-real-key"}',
     FCM_TOKEN_ENCRYPTION_KEY: 'server-only-key',
+    DEVICE_CONSENT_VERSION: 'device-health-v7',
+    OWNER_GRANT_VERSION: 'owner-grant-v4',
+    DEVICE_PRIVACY_NOTICE_VERSION: 'privacy-notice-v3',
     WORKER_POLL_INTERVAL_MS: '1500',
   };
   const api = createApiChildEnv(source);
@@ -72,6 +75,9 @@ test('combined host limits owner credentials to API and storage credentials to w
   assert.equal(worker.AUTH_JWT_SECRET, undefined);
   assert.equal(worker.FIREBASE_SERVICE_ACCOUNT_JSON, undefined);
   assert.equal(worker.FCM_TOKEN_ENCRYPTION_KEY, undefined);
+  assert.equal(worker.DEVICE_CONSENT_VERSION, source.DEVICE_CONSENT_VERSION);
+  assert.equal(worker.OWNER_GRANT_VERSION, source.OWNER_GRANT_VERSION);
+  assert.equal(worker.DEVICE_PRIVACY_NOTICE_VERSION, source.DEVICE_PRIVACY_NOTICE_VERSION);
 });
 
 test('Docker starts the supervisor directly as PID 1 and healthchecks API liveness', async () => {

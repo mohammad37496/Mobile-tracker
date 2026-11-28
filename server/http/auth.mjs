@@ -17,6 +17,7 @@ export function verifyOwnerToken(token, env=process.env, now=Math.floor(Date.now
   if(!safeEqual(expected,parts[2]))return null;
   if(typeof claims.sub!=='string'||!claims.sub.trim()||claims.sub.length>255||typeof claims.account_id!=='string'||!claims.account_id.trim()||
     !['owner','admin','reader'].includes(claims.role)||!Number.isFinite(claims.exp)||claims.exp<=now||
+    claims.role!=='owner'&&(typeof claims.credential_version!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(claims.credential_version))||
     claims.nbf!==undefined&&(!Number.isFinite(claims.nbf)||claims.nbf>now+60)||
     claims.iat!==undefined&&(!Number.isFinite(claims.iat)||claims.iat>now+60||claims.exp-claims.iat>maxTtl)||
     env.NODE_ENV==='production'&&!Number.isFinite(claims.iat)||
@@ -24,7 +25,7 @@ export function verifyOwnerToken(token, env=process.env, now=Math.floor(Date.now
   if(env.AUTH_JWT_ISSUER&&claims.iss!==env.AUTH_JWT_ISSUER)return null;
   if(env.AUTH_JWT_AUDIENCE&&!(claims.aud===env.AUTH_JWT_AUDIENCE||Array.isArray(claims.aud)&&claims.aud.includes(env.AUTH_JWT_AUDIENCE)))return null;
   if(env.AUTH_JWT_AUDIENCE&&Array.isArray(claims.aud)&&claims.aud.length>1&&claims.azp!==env.AUTH_JWT_AUDIENCE)return null;
-  return Object.freeze({kind:'user',status:'active',userId:String(claims.sub),accountId:String(claims.account_id),role:claims.role,authTime:claims.auth_time??null});
+  return Object.freeze({kind:'user',status:'active',userId:String(claims.sub),accountId:String(claims.account_id),role:claims.role,authTime:claims.auth_time??null,credentialVersion:claims.credential_version??null});
 }
 export async function authenticateRequest(request, repository, env=process.env) {
   const header=request.headers.authorization??''; const match=/^Bearer\s+(.+)$/i.exec(header);

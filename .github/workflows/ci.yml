@@ -44,3 +44,26 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+
+  android:
+    name: Android unit tests, lint and debug build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          # The legacy `tools` SDK package has been removed from Google's repository.
+          packages: platform-tools
+      - name: Install the CI compatibility SDK (API 36)
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
+      - name: Validate Android client without private Firebase configuration
+        run: |
+          chmod +x ./gradlew
+          # The workstation validates the configured API 37 target; CI uses the latest
+          # public stable platform available to hosted runners until API 37 is published.
+          ./gradlew :android:app:testDebugUnitTest :android:app:lintDebug :android:app:assembleDebug -PmobileTrackerCompileSdk=36 -PmobileTrackerTargetSdk=36 -PmobileTrackerApiBaseUrl=https://staging.invalid/v1

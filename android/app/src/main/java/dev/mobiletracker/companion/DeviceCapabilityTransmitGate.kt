@@ -14,12 +14,15 @@ internal object DeviceCapabilityTransmitGate {
         capabilityFound: Boolean,
         ownerGrantEnabled: Boolean?,
         deviceConsentEnabled: Boolean?,
+        consentVersion: String?,
+        acceptedConsentVersion: String?,
         enabled: Boolean?,
         state: String?,
         osPermissionState: String?,
         expectedOsPermissionState: String = "not_required",
     ): Boolean = httpStatus == 200 && accountPaused == false && capabilityFound &&
         ownerGrantEnabled == true && deviceConsentEnabled == true && enabled == true &&
+        DeviceConsentVersionPolicy.isCurrent(consentVersion, acceptedConsentVersion) &&
         state == "enabled" && osPermissionState == expectedOsPermissionState
 
     fun allows(response: ApiResponse, capability: String, expectedOsPermissionState: String = "not_required"): Boolean =
@@ -41,6 +44,8 @@ internal object DeviceCapabilityTransmitGate {
             capabilityFound = capabilityState != null,
             ownerGrantEnabled = capabilityState?.takeIf { it.has("ownerGrantEnabled") }?.optBoolean("ownerGrantEnabled"),
             deviceConsentEnabled = capabilityState?.takeIf { it.has("deviceConsentEnabled") }?.optBoolean("deviceConsentEnabled"),
+            consentVersion = capabilityState?.optString("consentVersion")?.takeIf { it.isNotBlank() && it != "null" },
+            acceptedConsentVersion = capabilityState?.optString("acceptedConsentVersion")?.takeIf { it.isNotBlank() && it != "null" },
             enabled = capabilityState?.takeIf { it.has("enabled") }?.optBoolean("enabled"),
             state = capabilityState?.optString("state"),
             osPermissionState = capabilityState?.optString("osPermissionState"),

@@ -26,6 +26,8 @@ const migration13 = await readFile(new URL('./migrations/0013_fcm_device_tokens.
 const migration14 = await readFile(new URL('./migrations/0014_notification_metadata_lifecycle.sql', import.meta.url), 'utf8');
 const migration15 = await readFile(new URL('./migrations/0015_device_privacy_notice_receipts.sql', import.meta.url), 'utf8');
 const migration16 = await readFile(new URL('./migrations/0016_account_member_credentials.sql', import.meta.url), 'utf8');
+const migration17 = await readFile(new URL('./migrations/0017_device_asset_codes.sql', import.meta.url), 'utf8');
+const migration18 = await readFile(new URL('./migrations/0018_notification_metadata_approval_policy.sql', import.meta.url), 'utf8');
 
 class EmbeddedPostgresPool {
   constructor(database) { this.database = database; }
@@ -60,6 +62,8 @@ async function fixture(t) {
   await database.exec(migration14);
   await database.exec(migration15);
   await database.exec(migration16);
+  await database.exec(migration17);
+  await database.exec(migration18);
   // Every migration is intentionally repeatable and checksum-stable.
   await database.exec(migration1);
   await database.exec(migration2);
@@ -77,6 +81,8 @@ async function fixture(t) {
   await database.exec(migration14);
   await database.exec(migration15);
   await database.exec(migration16);
+  await database.exec(migration17);
+  await database.exec(migration18);
   return { database, repository: new DataRequestRepository(new EmbeddedPostgresPool(database)) };
 }
 
@@ -93,7 +99,7 @@ async function seedAccount(database, { withFile = false, withPrivacyNotice = fal
   await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'user_selected_files','device-consent-v1',true,1,'not_required',now(),now())", [deviceId]);
   await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'device_health',true,1,'owner-grant-v1',$3)", [randomUUID(), deviceId, ownerId]);
   await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'device_health','device-consent-v1',true,1,'not_required',now(),now())", [deviceId]);
-  if(withPrivacyNotice)await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v2',privacy_notice_accepted_at=now() WHERE id=$1",[deviceId]);
+  if(withPrivacyNotice)await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v3',privacy_notice_accepted_at=now() WHERE id=$1",[deviceId]);
   if (withFile) {
     const grant = (await database.query("SELECT id FROM devicecontrol.capability_grants WHERE device_id=$1 AND capability='user_selected_files'", [deviceId])).rows[0];
     await database.query("INSERT INTO devicecontrol.upload_intents(id,account_id,device_id,capability_grant_id,expected_grant_version,expected_consent_version,object_key,method,expected_size,expected_mime,expected_sha256,display_name,selection_source,expires_at,created_at) VALUES($1,$2,$3,$4,1,'device-consent-v1','device-files/pending','PUT',10,'image/png',$5,'pending.png','android_document_picker',now()+interval '10 minutes',now())",
@@ -104,7 +110,99 @@ async function seedAccount(database, { withFile = false, withPrivacyNotice = fal
   return { accountId, ownerId, deviceId, familyId, fileId };
 }
 
-test('embedded PostgreSQL engine applies all sixteen migrations repeatedly and enforces relational constraints', async (t) => {
+test('one synthetic organization account can independently register and page a ten-device fleet with unique asset codes', async (t) => {
+  const { database, repository } = await fixture(t);
+  const ids = await seedAccount(database);
+  await database.query('UPDATE devicecontrol.devices SET asset_code=$2 WHERE id=$1', [ids.deviceId, 'MT-001']);
+  for (let index = 2; index <= 10; index++) {
+    await database.query(
+      "INSERT INTO devicecontrol.devices(id,account_id,installation_id,label,manufacturer,model,android_version,android_sdk,app_version,status,asset_code) VALUES($1,$2,$3,$4,'Synthetic','Android fleet','15',35,'0.1.0','active',$5)",
+      [randomUUID(), ids.accountId, randomUUID(), `Synthetic device ${index}`, `MT-${String(index).padStart(3, '0')}`],
+    );
+  }
+  const page = await repository.listOwnedDevices({ accountId: ids.accountId, limit: 10 });
+  assert.equal(page.items.length, 10);
+  assert.ok(page.nextCursor, 'a full page exposes an opaque cursor; the following request determines that the fleet is complete');
+  assert.equal(new Set(page.items.map((device) => device.assetCode)).size, 10);
+  assert.ok(page.items.every((device) => device.status === 'active' && device.assetCode?.startsWith('MT-')));
+  const end = await repository.listOwnedDevices({ accountId: ids.accountId, limit: 10, cursor: page.nextCursor });
+  assert.equal(end.items.length, 0);
+  assert.equal(end.nextCursor, null);
+  const otherAccount = await seedAccount(database);
+  const isolated = await repository.listOwnedDevices({ accountId: otherAccount.accountId, limit: 10 });
+  assert.equal(isolated.items.length, 1);
+  assert.equal(isolated.items[0].id, otherAccount.deviceId);
+});
+
+test('device asset codes are unique per account, owner-only, account-scoped and audited', async (t) => {
+  const { database, repository } = await fixture(t);
+  const first = await seedAccount(database);
+  const second = await seedAccount(database);
+  const otherDeviceId = randomUUID();
+  await database.query("INSERT INTO devicecontrol.devices(id,account_id,installation_id,label,status) VALUES($1,$2,$3,'Second device','active')", [otherDeviceId, first.accountId, randomUUID()]);
+
+  const assigned = await repository.updateDeviceAssetCodeAtomically({
+    accountId: first.accountId, deviceId: first.deviceId, assetCode: 'MT-001', userId: first.ownerId,
+  });
+  assert.deepEqual(assigned, { status: 'updated', assetCode: 'MT-001' });
+  assert.equal((await repository.findOwnedDevice({ accountId: first.accountId, deviceId: first.deviceId })).assetCode, 'MT-001');
+
+  const duplicate = await repository.updateDeviceAssetCodeAtomically({
+    accountId: first.accountId, deviceId: otherDeviceId, assetCode: 'MT-001', userId: first.ownerId,
+  });
+  assert.equal(duplicate.status, 'conflict');
+
+  const crossAccount = await repository.updateDeviceAssetCodeAtomically({
+    accountId: second.accountId, deviceId: second.deviceId, assetCode: 'MT-001', userId: second.ownerId,
+  });
+  assert.equal(crossAccount.status, 'updated');
+
+  await database.query("INSERT INTO devicecontrol.account_members(account_id,user_id,role) VALUES($1,'asset-admin','admin')", [first.accountId]);
+  const admin = await repository.updateDeviceAssetCodeAtomically({
+    accountId: first.accountId, deviceId: otherDeviceId, assetCode: 'MT-002', userId: 'asset-admin',
+  });
+  assert.equal(admin.status, 'forbidden');
+  const crossTenant = await repository.updateDeviceAssetCodeAtomically({
+    accountId: second.accountId, deviceId: first.deviceId, assetCode: 'MT-003', userId: second.ownerId,
+  });
+  assert.equal(crossTenant.status, 'not_found');
+
+  const audit = await database.query("SELECT action,safe_metadata FROM devicecontrol.security_audit_events WHERE account_id=$1 AND action='device.asset_code.updated'", [first.accountId]);
+  assert.equal(audit.rows.length, 1);
+  assert.equal(audit.rows[0].safe_metadata.asset_code, 'MT-001');
+});
+
+test('notification summary takes shared locks in revocation order before reading event aggregates', async () => {
+  const statements=[];
+  const fakePool={async connect(){return {
+    async query(sql){
+      statements.push(sql);
+      if(sql==='BEGIN'||sql==='COMMIT'||sql==='ROLLBACK')return {rows:[],rowCount:0};
+      if(sql.includes('FROM devicecontrol.accounts'))return {rows:[{status:'active',deleted_at:null,deletion_requested_at:null,collection_paused_at:null}],rowCount:1};
+      if(sql.includes('FROM devicecontrol.devices'))return {rows:[{status:'active',privacy_notice_version:'privacy-notice-v3',privacy_notice_accepted_at:'2026-11-28T00:00:00.000Z'}],rowCount:1};
+      if(sql.includes('FROM devicecontrol.capability_grants'))return {rows:[{enabled:true,grant_version:'owner-grant-v1'}],rowCount:1};
+      if(sql.includes('FROM devicecontrol.device_consent_receipts'))return {rows:[{enabled:true,consent_version:'notification-metadata-v2',os_permission_state:'granted'}],rowCount:1};
+      if(sql.includes('FROM devicecontrol.notification_app_allowlists'))return {rows:[{packages:['com.example.workportal'],version:1,grant_version:'notification-metadata-v2',updated_at:null}],rowCount:1};
+      if(sql.includes('SELECT (SELECT max(e.received_at)'))return {rows:[{last_notification_at:'2026-11-28T00:00:00.000Z',event_count:3}],rowCount:1};
+      throw new Error(`Unexpected SQL in lock-order test: ${sql}`);
+    },
+    release(){},
+  };}};
+  const repository=new DataRequestRepository(fakePool);
+  const result=await repository.getNotificationAppAllowlist({accountId:randomUUID(),deviceId:randomUUID()});
+  assert.equal(result.eventCount,3);
+  const locks=statements.filter((sql)=>sql.includes('FOR SHARE'));
+  assert.equal(locks.length,5);
+  assert.match(locks[0],/FROM devicecontrol\.accounts/);
+  assert.match(locks[1],/FROM devicecontrol\.devices/);
+  assert.match(locks[2],/FROM devicecontrol\.capability_grants/);
+  assert.match(locks[3],/FROM devicecontrol\.device_consent_receipts/);
+  assert.match(locks[4],/FROM devicecontrol\.notification_app_allowlists/);
+  const aggregateIndex=statements.findIndex((sql)=>sql.includes('SELECT (SELECT max(e.received_at)'));
+  assert.ok(aggregateIndex>statements.indexOf(locks[4]),'event counts/timestamps are queried only after all revocation locks are held');
+});
+
+test('embedded PostgreSQL engine applies all eighteen migrations repeatedly and enforces relational constraints', async (t) => {
   const { database } = await fixture(t);
   const ids = await seedAccount(database);
   const result = await database.query('SELECT current_schema() AS schema, count(*)::int AS table_count FROM information_schema.tables WHERE table_schema=$1', ['devicecontrol']);
@@ -116,7 +214,7 @@ test('embedded PostgreSQL engine applies all sixteen migrations repeatedly and e
   ));
 });
 
-test('migrations 0014-0016 recover from partially pre-existing DDL and remain repeatable', async (t) => {
+test('migrations 0014-0018 recover from partially pre-existing DDL and remain repeatable', async (t) => {
   const database = new PGlite();
   t.after(async () => database.close());
   for (const migration of [migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10, migration11, migration12, migration13]) {
@@ -131,11 +229,12 @@ test('migrations 0014-0016 recover from partially pre-existing DDL and remain re
   await database.query("INSERT INTO devicecontrol.notification_metadata_events(id,device_id,event_id,sequence,package_name,category,posted_at,received_at,status) VALUES($1,$2,$3,1,'com.example.app','message',now(),now(),'removed')", [randomUUID(), ids.deviceId, randomUUID()]);
   await database.query("INSERT INTO devicecontrol.notification_metadata_events(id,device_id,event_id,sequence,package_name,category,posted_at,received_at,status) VALUES($1,$2,$3,2,'com.example.app','message',now(),now(),NULL)", [randomUUID(), ids.deviceId, randomUUID()]);
 
-  for (const migration of [migration14, migration15, migration16, migration14, migration15, migration16]) await database.exec(migration);
-  const columns = await database.query("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='devicecontrol' AND ((table_name='notification_metadata_events' AND column_name IN ('app_label','notification_key_hash','status','removed_at')) OR (table_name='devices' AND column_name IN ('privacy_notice_version','privacy_notice_accepted_at')))");
-  assert.equal(columns.rows.length, 6);
-  const indexes = await database.query("SELECT indexname FROM pg_indexes WHERE schemaname='devicecontrol' AND indexname IN ('notification_metadata_key_idx','notification_metadata_package_time_idx','account_members_account_user_role_uq','account_member_credentials_username_uq','account_member_credentials_account_role_idx')");
-  assert.equal(indexes.rows.length, 5);
+  await database.exec("ALTER TABLE devicecontrol.devices ADD COLUMN asset_code varchar(32); CREATE UNIQUE INDEX devices_account_asset_code_uq ON devicecontrol.devices(account_id,asset_code) WHERE asset_code IS NOT NULL;");
+  for (const migration of [migration14, migration15, migration16, migration17, migration18, migration14, migration15, migration16, migration17, migration18]) await database.exec(migration);
+  const columns = await database.query("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='devicecontrol' AND ((table_name='notification_metadata_events' AND column_name IN ('app_label','notification_key_hash','status','removed_at')) OR (table_name='devices' AND column_name IN ('privacy_notice_version','privacy_notice_accepted_at','asset_code')))");
+  assert.equal(columns.rows.length, 7);
+  const indexes = await database.query("SELECT indexname FROM pg_indexes WHERE schemaname='devicecontrol' AND indexname IN ('notification_metadata_key_idx','notification_metadata_package_time_idx','account_members_account_user_role_uq','account_member_credentials_username_uq','account_member_credentials_account_role_idx','devices_account_asset_code_uq')");
+  assert.equal(indexes.rows.length, 6);
   const constraint = await database.query("SELECT convalidated FROM pg_constraint WHERE conrelid='devicecontrol.devices'::regclass AND conname='devices_privacy_notice_receipt_pair_ck'");
   assert.equal(constraint.rows[0].convalidated, true);
   const notificationStatusConstraint = await database.query("SELECT convalidated FROM pg_constraint WHERE conrelid='devicecontrol.notification_metadata_events'::regclass AND conname='notification_metadata_events_status_ck'");
@@ -145,6 +244,10 @@ test('migrations 0014-0016 recover from partially pre-existing DDL and remain re
   assert.deepEqual(notificationStatus.rows.map((row) => row.status), ['removed', 'active']);
   const credentials = await database.query("SELECT to_regclass('devicecontrol.account_member_credentials') IS NOT NULL AS exists");
   assert.equal(credentials.rows[0].exists, true);
+  const assetConstraint = await database.query("SELECT convalidated FROM pg_constraint WHERE conrelid='devicecontrol.devices'::regclass AND conname='devices_asset_code_format_ck'");
+  assert.equal(assetConstraint.rows[0].convalidated, true);
+  const allowlistDefault = await database.query("SELECT column_default FROM information_schema.columns WHERE table_schema='devicecontrol' AND table_name='notification_app_allowlists' AND column_name='grant_version'");
+  assert.match(allowlistDefault.rows[0].column_default, /notification-metadata-v2/);
 });
 
 test('account member credentials are account-scoped, hashed, role-bound, audited and revocation invalidates membership',async(t)=>{
@@ -154,7 +257,8 @@ test('account member credentials are account-scoped, hashed, role-bound, audited
   const created=await repository.upsertAccountMemberCredentialAtomically({accountId:first.accountId,actorUserId:first.ownerId,userId:'member-admin-1',username:'ops.admin',role:'admin',passwordHash});
   assert.equal(created.status,'created');
   assert.equal(created.member.role,'admin');
-  assert.equal((await repository.findAccountMemberCredential({accountId:first.accountId,username:'OPS.ADMIN'})).userId,'member-admin-1');
+  const initialCredential=await repository.findAccountMemberCredential({accountId:first.accountId,username:'OPS.ADMIN'});
+  assert.equal(initialCredential.userId,'member-admin-1');
   assert.equal(await repository.findAccountMemberCredential({accountId:second.accountId,username:'ops.admin'}),null);
   const stored=await database.query('SELECT password_hash,role FROM devicecontrol.account_member_credentials WHERE account_id=$1 AND user_id=$2',[first.accountId,'member-admin-1']);
   assert.equal(stored.rows[0].password_hash,passwordHash);
@@ -164,14 +268,17 @@ test('account member credentials are account-scoped, hashed, role-bound, audited
     {userId:'member-admin-1',role:'admin',username:'ops.admin',credentialConfigured:true},
   ]);
   assert.deepEqual(await repository.listAccountMembers({accountId:second.accountId,actorUserId:second.ownerId}),[]);
-  const updated=await repository.upsertAccountMemberCredentialAtomically({accountId:first.accountId,actorUserId:first.ownerId,userId:'member-admin-1',username:'ops.reader',role:'reader',passwordHash:null});
+  const updated=await repository.upsertAccountMemberCredentialAtomically({accountId:first.accountId,actorUserId:first.ownerId,userId:'member-admin-1',username:'ops.reader',role:'reader',passwordHash:hashOwnerPassword('member-password-reset-2026')});
   assert.equal(updated.status,'updated');
-  assert.equal((await repository.findAccountMemberCredential({accountId:first.accountId,username:'ops.reader'})).role,'reader');
+  const updatedCredential=await repository.findAccountMemberCredential({accountId:first.accountId,username:'ops.reader'});
+  assert.equal(updatedCredential.role,'reader');
+  assert.notEqual(updatedCredential.credentialVersion,initialCredential.credentialVersion,'credential version must advance on password/role updates');
+  assert.equal(await repository.isActiveAccountMember({accountId:first.accountId,userId:'member-admin-1',role:'reader',credentialVersion:updatedCredential.credentialVersion}),true);
   assert.equal((await repository.revokeAccountMemberAtomically({accountId:first.accountId,actorUserId:first.ownerId,userId:first.ownerId})).status,'owner_protected');
   assert.equal((await repository.revokeAccountMemberAtomically({accountId:second.accountId,actorUserId:'not-an-owner',userId:'member-admin-1'})).status,'forbidden');
   assert.equal((await repository.revokeAccountMemberAtomically({accountId:first.accountId,actorUserId:first.ownerId,userId:'member-admin-1'})).status,'revoked');
   assert.equal(await repository.findAccountMemberCredential({accountId:first.accountId,username:'ops.reader'}),null);
-  assert.equal(await repository.isActiveAccountMember({accountId:first.accountId,userId:'member-admin-1',role:'reader'}),false);
+  assert.equal(await repository.isActiveAccountMember({accountId:first.accountId,userId:'member-admin-1',role:'reader',credentialVersion:updatedCredential.credentialVersion}),false);
   const audit=await database.query("SELECT action FROM devicecontrol.security_audit_events WHERE account_id=$1 AND target_type='account_member' ORDER BY created_at,id",[first.accountId]);
   assert.deepEqual(audit.rows.map(row=>row.action),['account.member.created','account.member.updated','account.member.revoked']);
 });
@@ -180,19 +287,19 @@ test('privacy notice receipts are active-device scoped, versioned, idempotent an
   const {database,repository}=await fixture(t);
   const ids=await seedAccount(database);
   const acceptedAt='2026-11-28T10:00:00.000Z';
-  assert.deepEqual(await repository.getDevicePrivacyNotice({accountId:ids.accountId,deviceId:ids.deviceId}),{
+  assert.deepEqual(await repository.getDevicePrivacyNotice({accountId:ids.accountId,deviceId:ids.deviceId,requiredVersion:'privacy-notice-v2'}),{
     requiredVersion:'privacy-notice-v2',acceptedVersion:null,acceptedAt:null,current:false,
   });
   assert.equal((await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v1',acceptedAt,requiredVersion:'privacy-notice-v2'})).status,'invalid');
-  const first=await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',acceptedAt});
+  const first=await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',requiredVersion:'privacy-notice-v2',acceptedAt});
   assert.equal(first.status,'accepted');
   assert.equal(first.unchanged,false);
   assert.equal(first.version,'privacy-notice-v2');
   assert.ok(Math.abs(Date.now()-Date.parse(first.acceptedAt))<5000,'stored receipt time is generated by the server');
-  const duplicate=await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',acceptedAt:'2026-11-28T11:00:00.000Z'});
+  const duplicate=await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',requiredVersion:'privacy-notice-v2',acceptedAt:'2026-11-28T11:00:00.000Z'});
   assert.equal(duplicate.unchanged,true);
   assert.equal(new Date(duplicate.acceptedAt).toISOString(),new Date(first.acceptedAt).toISOString());
-  assert.equal((await repository.getDevicePrivacyNotice({accountId:ids.accountId,deviceId:ids.deviceId})).current,true);
+  assert.equal((await repository.getDevicePrivacyNotice({accountId:ids.accountId,deviceId:ids.deviceId,requiredVersion:'privacy-notice-v2'})).current,true);
   const next=await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v3',requiredVersion:'privacy-notice-v3',acceptedAt:'2026-11-28T12:00:00.000Z'});
   assert.equal(next.unchanged,false);
   assert.equal(next.version,'privacy-notice-v3');
@@ -209,24 +316,28 @@ test('privacy notice receipts are active-device scoped, versioned, idempotent an
 test('heartbeat remains blocked until the current privacy notice is accepted',async(t)=>{
   const {database,repository}=await fixture(t);
   const ids=await seedAccount(database);
-  const input={accountId:ids.accountId,deviceId:ids.deviceId,health:{requestId:randomUUID(),sequence:1,observedAt:new Date().toISOString(),batteryPercent:50,charging:false,networkTransport:'wifi',appHealth:'healthy'},receivedAt:new Date().toISOString()};
+  const input={accountId:ids.accountId,deviceId:ids.deviceId,health:{requestId:randomUUID(),sequence:1,observedAt:new Date().toISOString(),batteryPercent:50,charging:false},receivedAt:new Date().toISOString()};
   assert.equal((await repository.updateDeviceHeartbeat(input)).status,'privacy_notice_required');
-  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',acceptedAt:new Date().toISOString()});
+  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v3',acceptedAt:new Date().toISOString()});
   assert.equal((await repository.updateDeviceHeartbeat(input)).status,'accepted');
   assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.device_snapshots WHERE device_id=$1',[ids.deviceId])).rows[0].count,1);
+  const storedHealthFields = await database.query('SELECT network_transport,app_health FROM devicecontrol.device_snapshots WHERE device_id=$1',[ids.deviceId]);
+  assert.deepEqual(storedHealthFields.rows[0], { network_transport: null, app_health: null }, 'out-of-scope telemetry columns remain empty for new health records');
 });
 
 test('notification metadata transaction rejects missing or stale privacy notice receipts',async(t)=>{
   const {database,repository}=await fixture(t);
   const ids=await seedAccount(database);
-  await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'selected_notification_metadata',true,1,'notification-metadata-v1',$3)",[randomUUID(),ids.deviceId,ids.ownerId]);
-  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v1',true,1,'granted',now(),now())",[ids.deviceId]);
-  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array($2::text),1,'notification-metadata-v1')",[ids.deviceId,'com.example.chat']);
-  const input={accountId:ids.accountId,deviceId:ids.deviceId,events:[],expectedGrantVersion:1,expectedConsentVersion:'notification-metadata-v1',expectedAllowlistVersion:1,receivedAt:new Date().toISOString()};
+  await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'selected_notification_metadata',true,1,'owner-grant-v1',$3)",[randomUUID(),ids.deviceId,ids.ownerId]);
+  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v2',true,1,'granted',now(),now())",[ids.deviceId]);
+  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array($2::text),1,'notification-metadata-v2')",[ids.deviceId,'com.example.workportal']);
+  const input={accountId:ids.accountId,deviceId:ids.deviceId,events:[],expectedGrantVersion:1,expectedGrantDisclosureVersion:'owner-grant-v1',expectedConsentVersion:'notification-metadata-v2',expectedAcceptedConsentVersion:'notification-metadata-v2',expectedAllowlistVersion:1,receivedAt:new Date().toISOString()};
   assert.equal((await repository.ingestNotificationMetadataAtomically(input)).status,'privacy_notice_required');
-  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',acceptedAt:new Date().toISOString()});
+  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v3',acceptedAt:new Date().toISOString()});
   assert.equal((await repository.ingestNotificationMetadataAtomically(input)).status,'accepted');
-  assert.equal((await repository.ingestNotificationMetadataAtomically({...input,requiredPrivacyNoticeVersion:'privacy-notice-v3'})).status,'privacy_notice_required');
+  assert.equal((await repository.ingestNotificationMetadataAtomically({...input,expectedGrantDisclosureVersion:'owner-grant-v0'})).status,'rejected');
+  assert.equal((await repository.ingestNotificationMetadataAtomically({...input,expectedAcceptedConsentVersion:'notification-metadata-v0'})).status,'rejected');
+  assert.equal((await repository.ingestNotificationMetadataAtomically({...input,requiredPrivacyNoticeVersion:'privacy-notice-v4'})).status,'privacy_notice_required');
 });
 
 test('capability consent enabling requires a current privacy notice but disabling remains available',async(t)=>{
@@ -236,7 +347,7 @@ test('capability consent enabling requires a current privacy notice but disablin
   const update={consentVersion:'device-consent-v1',osPermissionState:'not_required',userActionAt:receivedAt};
   assert.equal((await repository.updateDeviceConsent({accountId:ids.accountId,deviceId:ids.deviceId,capability:'device_health',update:{...update,enabled:true,expectedVersion:1},receivedAt})).status,'privacy_notice_required');
   assert.equal((await repository.updateDeviceConsent({accountId:ids.accountId,deviceId:ids.deviceId,capability:'device_health',update:{...update,enabled:false},receivedAt})).status,'updated');
-  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',acceptedAt:receivedAt});
+  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v3',acceptedAt:receivedAt});
   assert.equal((await repository.updateDeviceConsent({accountId:ids.accountId,deviceId:ids.deviceId,capability:'device_health',update:{...update,enabled:true,expectedVersion:2},receivedAt})).status,'updated');
   const consentAudit=await database.query("SELECT safe_metadata FROM devicecontrol.security_audit_events WHERE account_id=$1 AND action='device.capability_consent.updated' ORDER BY created_at,id",[ids.accountId]);
   assert.equal(consentAudit.rows.length,2,'both independent enable/disable actions are audited');
@@ -276,7 +387,7 @@ test('FCM token registration requires a current notice and at least one active, 
   const ids=await seedAccount(database);
   const sealedToken={ciphertext:'ciphertext',iv:'a'.repeat(16),authTag:'b'.repeat(24)};
   assert.equal((await repository.saveDevicePushToken({accountId:ids.accountId,deviceId:ids.deviceId,sealedToken})).status,'privacy_notice_required');
-  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',acceptedAt:new Date().toISOString()});
+  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v3',acceptedAt:new Date().toISOString()});
   await database.query("UPDATE devicecontrol.device_consent_receipts SET enabled=false WHERE device_id=$1 AND capability='device_health'",[ids.deviceId]);
   assert.equal((await repository.saveDevicePushToken({accountId:ids.accountId,deviceId:ids.deviceId,sealedToken})).status,'capability_disabled');
   await database.query("UPDATE devicecontrol.accounts SET collection_paused_at=now() WHERE id=$1",[ids.accountId]);
@@ -288,7 +399,7 @@ test('FCM tokens are removed when the last capability is revoked or the account 
   const ids=await seedAccount(database);
   const now=new Date().toISOString();
   const sealedToken={ciphertext:'ciphertext',iv:'a'.repeat(16),authTag:'b'.repeat(24)};
-  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v2',acceptedAt:now});
+  await repository.recordDevicePrivacyNoticeReceiptAtomically({accountId:ids.accountId,deviceId:ids.deviceId,version:'privacy-notice-v3',acceptedAt:now});
   assert.equal((await repository.saveDevicePushToken({accountId:ids.accountId,deviceId:ids.deviceId,sealedToken})).status,'saved');
   await repository.updateDeviceConsent({accountId:ids.accountId,deviceId:ids.deviceId,capability:'device_health',update:{enabled:false,consentVersion:'device-consent-v1',osPermissionState:'not_required',userActionAt:now},receivedAt:now});
   assert.equal((await database.query('SELECT 1 FROM devicecontrol.device_push_tokens WHERE device_id=$1',[ids.deviceId])).rowCount,0);
@@ -321,6 +432,69 @@ test('migration 0010 backfills consumed file expiry and invalidates pre-pause up
   assert.equal(new Date((await database.query('SELECT upload_url_expires_at FROM devicecontrol.user_files WHERE id=$1',[fileId])).rows[0].upload_url_expires_at).getTime(),expiresAt.getTime());
 });
 
+test('expired data-request leases cannot be renewed, deferred, failed or completed by a stale worker', async (t) => {
+  const { database, repository } = await fixture(t);
+  const ids = await seedAccount(database);
+  const request = await repository.createDataRequest({ accountId: ids.accountId, userId: ids.ownerId, type: 'export' });
+  const leaseMs = 1000;
+  const startedAt = new Date(Date.now() + 60000);
+  const job = await repository.claimDataRequestJob({ workerId: 'worker-a', now: startedAt, leaseMs });
+  assert.equal(job.id != null, true);
+  assert.equal(job.dataRequestId, request.id);
+  assert.equal(job.leaseMs, leaseMs);
+  assert.equal(new Date(job.lockedAt).getTime(), startedAt.getTime());
+
+  const beforeExpiry = new Date(startedAt.getTime() + leaseMs - 1);
+  assert.equal((await repository.renewDataRequestJobLease({ job, now: beforeExpiry, leaseMs })).status, 'renewed');
+  const expiredAt = new Date(beforeExpiry.getTime() + leaseMs);
+  assert.equal((await repository.renewDataRequestJobLease({ job, now: expiredAt, leaseMs })).status, 'lost', 'a worker cannot revive a lease at its exact expiry boundary');
+  await assert.rejects(
+    repository.deferDataRequestJob({ job, availableAt: new Date(expiredAt.getTime() + 60000), reason: 'storage_cleanup_required', now: expiredAt, leaseMs }),
+    (error) => error?.code === 'job_lease_lost',
+  );
+  assert.equal((await repository.failDataRequestJob({ job, errorCode: 'late_worker_failure', now: expiredAt, leaseMs })).status, 'lease_lost');
+  await assert.rejects(
+    repository.completeExportJob({ job, payload: { stale: true }, now: expiredAt, leaseMs }),
+    (error) => error?.code === 'job_lease_lost',
+  );
+  assert.equal((await database.query('SELECT status,locked_by FROM devicecontrol.data_request_jobs WHERE id=$1', [job.id])).rows[0].locked_by, 'worker-a');
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.data_request_artifacts WHERE data_request_id=$1', [request.id])).rows[0].count, 0);
+
+  const replacement = await repository.claimDataRequestJob({ workerId: 'worker-b', now: expiredAt, leaseMs });
+  assert.equal(replacement.id, job.id);
+  assert.equal(replacement.attempts, 2);
+  assert.equal((await repository.renewDataRequestJobLease({ job, now: new Date(expiredAt.getTime() + 1), leaseMs })).status, 'lost');
+  assert.equal((await repository.renewDataRequestJobLease({ job: replacement, now: new Date(expiredAt.getTime() + 1), leaseMs })).status, 'renewed');
+  await assert.rejects(
+    repository.deferDataRequestJob({ job, availableAt: new Date(expiredAt.getTime() + 60000), reason: 'storage_cleanup_required', now: new Date(expiredAt.getTime() + 2), leaseMs }),
+    (error) => error?.code === 'job_lease_lost',
+  );
+  assert.equal((await repository.failDataRequestJob({ job, errorCode: 'stale_worker_failure', now: new Date(expiredAt.getTime() + 2), leaseMs })).status, 'lease_lost');
+  await assert.rejects(
+    repository.completeExportJob({ job, payload: { stale: true }, now: new Date(expiredAt.getTime() + 2), leaseMs }),
+    (error) => error?.code === 'job_lease_lost',
+  );
+  await repository.completeExportJob({ job: replacement, payload: { current: true }, now: new Date(expiredAt.getTime() + 2), leaseMs });
+  assert.equal((await repository.listDataRequests({ accountId: ids.accountId })).items[0].status, 'completed');
+
+  const deleteIds = await seedAccount(database);
+  const deleteRequest = await repository.createDataRequest({ accountId: deleteIds.accountId, userId: deleteIds.ownerId, type: 'delete' });
+  const deleteJob = await repository.claimDataRequestJob({ workerId: 'delete-worker-a', now: startedAt, leaseMs });
+  assert.equal(deleteJob.dataRequestId, deleteRequest.id);
+  await assert.rejects(
+    repository.completeDeleteJob({ job: deleteJob, now: new Date(startedAt.getTime() + leaseMs), leaseMs }),
+    (error) => error?.code === 'job_lease_lost',
+  );
+  const deleteReplacement = await repository.claimDataRequestJob({ workerId: 'delete-worker-b', now: new Date(startedAt.getTime() + leaseMs), leaseMs });
+  assert.equal(deleteReplacement.id, deleteJob.id);
+  await assert.rejects(
+    repository.completeDeleteJob({ job: deleteJob, now: new Date(startedAt.getTime() + leaseMs + 1), leaseMs }),
+    (error) => error?.code === 'job_lease_lost',
+  );
+  await repository.completeDeleteJob({ job: deleteReplacement, now: new Date(startedAt.getTime() + leaseMs + 1), leaseMs });
+  assert.equal((await database.query('SELECT status FROM devicecontrol.accounts WHERE id=$1', [deleteIds.accountId])).rows[0].status, 'deleted');
+});
+
 test('durable export job is claimed, snapshot is consistent, artifact is private and request completes only after commit', async (t) => {
   const { database, repository } = await fixture(t);
   const ids = await seedAccount(database);
@@ -336,11 +510,16 @@ test('durable export job is claimed, snapshot is consistent, artifact is private
   const snapshot = await repository.buildAccountExportSnapshot({ accountId: ids.accountId });
   assert.equal(snapshot.devices.length, 1);
   assert.equal(snapshot.devices[0].android_version, '15');
-  assert.equal(snapshot.capabilityGrants.length, 2);
-  assert.equal(snapshot.deviceConsents.length, 2);
-  assert.equal(snapshot.installedAppSnapshots[0].packages[0].packageName, 'com.example.exported');
+  assert.equal(snapshot.capabilityGrants.length, 1);
+  assert.equal(snapshot.capabilityGrants[0].capability, 'device_health');
+  assert.equal(snapshot.deviceConsents.length, 1);
+  assert.equal(snapshot.deviceConsents[0].capability, 'device_health');
+  assert.equal('installedAppSnapshots' in snapshot, false);
+  assert.equal('files' in snapshot, false);
+  assert.equal('locationSamples' in snapshot, false);
+  assert.equal('devicePermissionStates' in snapshot, false);
   assert.ok(Array.isArray(snapshot.securityAuditEvents));
-  assert.equal(snapshot.fileContentDelivery, 'verified file objects are available separately through owner-only short-lived download URLs');
+  assert.equal('fileContentDelivery' in snapshot, false);
   assert.equal('accessTokenHash' in snapshot, false);
   await repository.completeExportJob({ job, payload: snapshot });
   assert.equal((await repository.getDataRequestStatus({ accountId: ids.accountId, requestId: request.id })).status, 'completed');
@@ -527,7 +706,7 @@ test('real PostgreSQL capability state revokes device consent with owner grant a
   assert.equal(revokedEvent.status,'rejected');
   const rejected = await repository.updateDeviceHeartbeat({
     accountId: ids.accountId, deviceId: ids.deviceId,
-    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false, networkTransport: 'wifi', appHealth: 'healthy' },
+    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false },
     receivedAt: new Date().toISOString(),
   });
   assert.equal(rejected.status, 'rejected');
@@ -547,7 +726,7 @@ test('real PostgreSQL capability state revokes device consent with owner grant a
   assert.equal(state.enabled, true);
   const accepted = await repository.updateDeviceHeartbeat({
     accountId: ids.accountId, deviceId: ids.deviceId,
-    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false, networkTransport: 'wifi', appHealth: 'healthy' },
+    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false },
     receivedAt: new Date().toISOString(),
   });
   assert.equal(accepted.status, 'accepted');
@@ -566,7 +745,7 @@ test('heartbeat records metadata changes per snapshot, preserves omitted metadat
   const secondMetadata = { manufacturer: 'Samsung', model: 'Galaxy S26', androidVersion: '16', androidSdk: 36, appVersion: '1.1.0' };
   const heartbeat = (sequence, deviceInfo) => repository.updateDeviceHeartbeat({
     accountId: ids.accountId, deviceId: ids.deviceId,
-    health: { requestId: randomUUID(), sequence, observedAt: new Date(Date.now() + sequence * 1000).toISOString(), batteryPercent: 70 - sequence, charging: false, networkTransport: 'unknown', appHealth: 'unknown', ...(deviceInfo ? { deviceInfo } : {}) },
+    health: { requestId: randomUUID(), sequence, observedAt: new Date(Date.now() + sequence * 1000).toISOString(), batteryPercent: 70 - sequence, charging: false, ...(deviceInfo ? { deviceInfo } : {}) },
     receivedAt: new Date().toISOString(),
   });
   assert.equal((await heartbeat(1, firstMetadata)).status, 'accepted');
@@ -723,6 +902,31 @@ test('global worker sweep removes expired unconsumed upload objects but retains 
   assert.equal((await database.query('SELECT status FROM devicecontrol.accounts WHERE id=$1',[ids.accountId])).rows[0].status,'active');
 });
 
+test('expired upload cleanup rechecks consumed state under the intent lock before deleting storage', async (t) => {
+  const { database, repository } = await fixture(t);
+  const ids = await seedAccount(database);
+  const grant=(await database.query("SELECT id FROM devicecontrol.capability_grants WHERE device_id=$1 AND capability='user_selected_files'",[ids.deviceId])).rows[0];
+  const intentId=randomUUID();
+  await database.query(`INSERT INTO devicecontrol.upload_intents(id,account_id,device_id,capability_grant_id,expected_grant_version,expected_consent_version,object_key,method,expected_size,expected_mime,expected_sha256,display_name,selection_source,expires_at,created_at)
+    VALUES($1,$2,$3,$4,1,'device-consent-v1','device-files/race','PUT',10,'image/png',$5,'race.png','android_document_picker',now()-interval '2 minutes',now()-interval '10 minutes')`,
+  [intentId,ids.accountId,ids.deviceId,grant.id,'c'.repeat(64)]);
+  const candidate=(await repository.listExpiredUploadIntents({now:new Date()}))[0];
+  assert.equal(candidate.id,intentId);
+  await database.query('UPDATE devicecontrol.upload_intents SET consumed_at=now() WHERE id=$1',[intentId]);
+  await database.query(`INSERT INTO devicecontrol.user_files(id,account_id,device_id,object_key,object_version_id,display_name,mime_type,size_bytes,sha256,upload_url_expires_at,scan_status,scanner_version,scanned_at,created_at)
+    VALUES($1,$2,$3,'device-files/race','version-1','race.png','image/png',10,$4,now()-interval '2 minutes','clean','test-scanner',now(),now())`,
+  [intentId,ids.accountId,ids.deviceId,'c'.repeat(64)]);
+  let storageDeletes=0;
+  const result=await repository.cleanupExpiredUploadIntentAtomically({
+    accountId:ids.accountId,intentId,objectKey:candidate.object_key,workerId:'sweeper',now:new Date(),
+    async cleanupStorage(){storageDeletes++;},
+  });
+  assert.deepEqual(result,{status:'consumed'});
+  assert.equal(storageDeletes,0);
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.user_files WHERE id=$1 AND deleted_at IS NULL',[intentId])).rows[0].count,1);
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.upload_intents WHERE id=$1',[intentId])).rows[0].count,1);
+});
+
 test('privacy retention enforces server-received windows and keeps the latest installed-app snapshot', async (t) => {
   const { database, repository } = await fixture(t);
   const ids = await seedAccount(database);
@@ -763,19 +967,79 @@ test('privacy retention enforces server-received windows and keeps the latest in
   }
 
   const beforeCleanup = await repository.buildAccountExportSnapshot({ accountId: ids.accountId });
-  assert.equal(beforeCleanup.locationSamples.length, 1);
-  assert.equal(beforeCleanup.notificationMetadata.length, 1);
-  assert.equal(beforeCleanup.deviceHealthSnapshots.length, 2);
-  assert.equal(beforeCleanup.events.length, 1);
-  assert.deepEqual(beforeCleanup.installedAppSnapshots.map((row) => [row.device_id, row.sequence]).sort(),
-    [[ids.deviceId, 2], [secondDeviceId, 2]].sort());
-  await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v2',privacy_notice_accepted_at=now() WHERE id=$1",[ids.deviceId]);
+  assert.equal(beforeCleanup.notificationMetadata.length, 0, 'notification metadata is withheld when no current consent gate exists');
+  assert.equal(beforeCleanup.deviceHealthSnapshots.length, 0, 'health snapshots are withheld until the current notice is accepted');
+  assert.equal(beforeCleanup.events.length, 0);
+  for (const excluded of ['locationSamples','installedAppSnapshots','files','devicePermissionStates']) {
+    assert.equal(excluded in beforeCleanup,false,`product exports must omit legacy ${excluded}`);
+  }
+  await database.query("UPDATE devicecontrol.devices SET privacy_notice_version='privacy-notice-v3',privacy_notice_accepted_at=now() WHERE id=$1",[ids.deviceId]);
   await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'selected_notification_metadata',true,1,'owner-grant-v1',$3)",[randomUUID(),ids.deviceId,ids.ownerId]);
-  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v1',true,1,'granted',now(),now())",[ids.deviceId]);
-  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array('com.example.app'::text),1,'notification-metadata-v1')",[ids.deviceId]);
+  await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v2',true,1,'granted',now(),now())",[ids.deviceId]);
+  await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array('com.example.app'::text),1,'notification-metadata-v2')",[ids.deviceId]);
   const notificationHistory=await repository.listNotificationMetadata({ accountId: ids.accountId, deviceId: ids.deviceId });
   assert.equal(notificationHistory.authorized,true);
   assert.equal(notificationHistory.items.length,1);
+  const activeAllowlist=await repository.getNotificationAppAllowlist({accountId:ids.accountId,deviceId:ids.deviceId});
+  assert.equal(activeAllowlist.eventCount,1);
+  assert.ok(activeAllowlist.lastNotificationAt);
+  await database.query("UPDATE devicecontrol.device_consent_receipts SET consent_version='notification-metadata-v1' WHERE device_id=$1 AND capability='selected_notification_metadata'",[ids.deviceId]);
+  const staleConsentHistory=await repository.listNotificationMetadata({accountId:ids.accountId,deviceId:ids.deviceId});
+  assert.equal(staleConsentHistory.authorized,false,'v1 notification consent cannot authorize the stricter v2 collection scope');
+  await database.query("UPDATE devicecontrol.device_consent_receipts SET consent_version='notification-metadata-v2' WHERE device_id=$1 AND capability='selected_notification_metadata'",[ids.deviceId]);
+  const activeExport=await repository.buildAccountExportSnapshot({accountId:ids.accountId});
+  assert.equal(activeExport.deviceHealthSnapshots.length,1);
+  assert.equal(activeExport.events.length,1);
+  assert.equal(activeExport.notificationMetadata.length,1);
+  assert.equal(activeExport.notificationAllowlists.length,1);
+  for (const excluded of ['locationSamples','installedAppSnapshots','files','devicePermissionStates']) {
+    assert.equal(excluded in activeExport,false,`product exports must omit legacy ${excluded}`);
+  }
+  await database.query("UPDATE devicecontrol.notification_app_allowlists SET grant_version='notification-metadata-v1' WHERE device_id=$1",[ids.deviceId]);
+  const staleAllowlist=await repository.getNotificationAppAllowlist({accountId:ids.accountId,deviceId:ids.deviceId});
+  assert.equal('eventCount' in staleAllowlist,false,'stale allowlist versions cannot expose aggregate metadata');
+  assert.deepEqual((await repository.buildAccountExportSnapshot({accountId:ids.accountId})).notificationMetadata,[]);
+  await database.query("UPDATE devicecontrol.notification_app_allowlists SET grant_version='notification-metadata-v2' WHERE device_id=$1",[ids.deviceId]);
+  const exportRequest=await repository.createDataRequest({accountId:ids.accountId,userId:ids.ownerId,type:'export'});
+  const exportJob=await repository.claimDataRequestJob({workerId:'notification-export-worker'});
+  const legacyArtifactPayload={
+    ...activeExport,
+    locationSamples:[{device_id:ids.deviceId,latitude:1,longitude:2}],
+    installedAppSnapshots:[{device_id:ids.deviceId,packages:[{packageName:'com.legacy.app'}]}],
+    files:[{device_id:ids.deviceId,display_name:'legacy.txt'}],
+    devicePermissionStates:[{device_id:ids.deviceId,permission_key:'ACCESS_FINE_LOCATION',state:'granted'}],
+    fileContentDelivery:'legacy download URLs',
+    capabilityGrants:[...activeExport.capabilityGrants,{device_id:ids.deviceId,capability:'location',enabled:true}],
+    deviceConsents:[...activeExport.deviceConsents,{device_id:ids.deviceId,capability:'installed_app_inventory',enabled:true}],
+    events:[...activeExport.events,{device_id:ids.deviceId,capability:'location',event_type:'location_sample'}],
+  };
+  await repository.completeExportJob({job:exportJob,payload:legacyArtifactPayload});
+  await database.query("UPDATE devicecontrol.device_consent_receipts SET enabled=false,state_version=state_version+1 WHERE device_id=$1 AND capability='selected_notification_metadata'",[ids.deviceId]);
+  const revokedAllowlist=await repository.getNotificationAppAllowlist({accountId:ids.accountId,deviceId:ids.deviceId});
+  assert.deepEqual(revokedAllowlist.packages,['com.example.app'],'allowlist configuration remains available for owner regrant');
+  assert.equal('eventCount' in revokedAllowlist,false);
+  assert.equal('lastNotificationAt' in revokedAllowlist,false);
+  const revokedExport=await repository.buildAccountExportSnapshot({accountId:ids.accountId});
+  assert.deepEqual(revokedExport.notificationMetadata,[]);
+  assert.deepEqual(revokedExport.notificationAllowlists,[]);
+  const downloadedExport=await repository.getDataRequestArtifact({accountId:ids.accountId,requestId:exportRequest.id});
+  assert.deepEqual(downloadedExport.payload.notificationMetadata,[],'an already-generated export is filtered again at download time');
+  assert.deepEqual(downloadedExport.payload.notificationAllowlists,[]);
+  assert.equal(downloadedExport.payload.deviceHealthSnapshots.length,1,'still-authorized health history remains available');
+  assert.deepEqual(downloadedExport.payload.installedAppSnapshots,[]);
+  assert.deepEqual(downloadedExport.payload.locationSamples,[]);
+  assert.deepEqual(downloadedExport.payload.files,[]);
+  assert.deepEqual(downloadedExport.payload.devicePermissionStates,[]);
+  assert.equal('fileContentDelivery' in downloadedExport.payload,false);
+  assert.equal(downloadedExport.payload.capabilityGrants.some((row)=>row.capability==='location'),false);
+  assert.equal(downloadedExport.payload.deviceConsents.some((row)=>row.capability==='installed_app_inventory'),false);
+  assert.equal(downloadedExport.payload.events.some((row)=>row.capability==='location'),false);
+  await database.query("UPDATE devicecontrol.device_consent_receipts SET enabled=false,state_version=state_version+1 WHERE device_id=$1 AND capability='device_health'",[ids.deviceId]);
+  const revokedHealthExport=await repository.buildAccountExportSnapshot({accountId:ids.accountId});
+  assert.deepEqual(revokedHealthExport.deviceHealthSnapshots,[]);
+  const downloadedAfterHealthRevoke=await repository.getDataRequestArtifact({accountId:ids.accountId,requestId:exportRequest.id});
+  assert.deepEqual(downloadedAfterHealthRevoke.payload.deviceHealthSnapshots,[],'already-generated health data is filtered after health consent withdrawal');
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.notification_metadata_events WHERE device_id=$1',[ids.deviceId])).rows[0].count,2,'revocation does not delete retained notification rows');
   assert.equal((await repository.listLocationSamples({ accountId: ids.accountId, deviceId: ids.deviceId })).items.length, 1);
   assert.equal((await repository.listDeviceEvents({ accountId: ids.accountId, deviceId: ids.deviceId })).items.length, 1);
 
@@ -900,7 +1164,7 @@ test('owner collection pause is versioned, audited and enforced before device da
   const gate = await repository.getCapabilityGate({ accountId: ids.accountId, deviceId: ids.deviceId, capability: 'device_health' });
   assert.equal(gate.accountPaused, true);
   const heartbeat = await repository.updateDeviceHeartbeat({ accountId: ids.accountId, deviceId: ids.deviceId,
-    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 70, charging: false, networkTransport: 'wifi', appHealth: 'healthy' }, receivedAt: new Date() });
+    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 70, charging: false }, receivedAt: new Date() });
   assert.equal(heartbeat.status, 'paused');
   const event = await repository.acceptEventAtomically({ accountId: ids.accountId, deviceId: ids.deviceId, eventId: randomUUID(), sequence: 1,
     eventType: 'sync_succeeded', capability: 'device_health', occurredAt: new Date(), receivedAt: new Date(), metadata: {} });
@@ -966,7 +1230,7 @@ test('password-authenticated Android enrollment is atomic, owner-scoped and rota
   const {database,repository}=await fixture(t);const accountId=randomUUID(),installationId=randomUUID(),userId='password-owner';
   await database.query('INSERT INTO devicecontrol.accounts(id,name) VALUES($1,$2)',[accountId,'Private owner']);
   await database.query("INSERT INTO devicecontrol.account_members(account_id,user_id,role) VALUES($1,$2,'owner')",[accountId,userId]);
-  const createInput={accountId,userId,installationId,label:'My phone',deviceInfo:{manufacturer:'Google',model:'Pixel',androidVersion:'15',androidSdk:35,appVersion:'1.0.0'},consentVersion:'device-consent-v1',privacyNoticeVersion:'privacy-notice-v2',privacyNoticeAcceptedAt:new Date().toISOString(),requiredPrivacyNoticeVersion:'privacy-notice-v2',now:new Date().toISOString(),credential:{familyId:randomUUID(),accessTokenHash:'1'.repeat(64),refreshTokenHash:'2'.repeat(64),accessExpiresAt:new Date(Date.now()+300000),refreshExpiresAt:new Date(Date.now()+86400000)}};
+  const createInput={accountId,userId,installationId,label:'My phone',deviceInfo:{manufacturer:'Google',model:'Pixel',androidVersion:'15',androidSdk:35,appVersion:'1.0.0'},consentVersion:'device-consent-v1',privacyNoticeVersion:'privacy-notice-v3',privacyNoticeAcceptedAt:new Date().toISOString(),requiredPrivacyNoticeVersion:'privacy-notice-v3',now:new Date().toISOString(),credential:{familyId:randomUUID(),accessTokenHash:'1'.repeat(64),refreshTokenHash:'2'.repeat(64),accessExpiresAt:new Date(Date.now()+300000),refreshExpiresAt:new Date(Date.now()+86400000)}};
   assert.equal((await repository.enrollPasswordAuthenticatedDeviceAtomically({...createInput,privacyNoticeVersion:'privacy-notice-v0'})).status,'privacy_notice_required');
   const first=await repository.enrollPasswordAuthenticatedDeviceAtomically(createInput);assert.equal(first.status,'enrolled');
   const firstCredential=await database.query('SELECT c.id,c.family_id,c.generation FROM devicecontrol.device_credentials c WHERE c.device_id=$1',[first.deviceId]);assert.equal(firstCredential.rowCount,1);
@@ -975,7 +1239,7 @@ test('password-authenticated Android enrollment is atomic, owner-scoped and rota
   const second=await repository.enrollPasswordAuthenticatedDeviceAtomically({...createInput,now:secondNow,privacyNoticeAcceptedAt:secondNow,label:'Renamed phone',credential:{...createInput.credential,familyId:randomUUID(),accessTokenHash:'3'.repeat(64),refreshTokenHash:'4'.repeat(64)}});
   assert.equal(second.deviceId,first.deviceId);
   const receiptAfterReenrollment=await database.query('SELECT privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE id=$1',[first.deviceId]);
-  assert.equal(receiptAfterReenrollment.rows[0].privacy_notice_version,'privacy-notice-v2');
+  assert.equal(receiptAfterReenrollment.rows[0].privacy_notice_version,'privacy-notice-v3');
   assert.equal(new Date(receiptAfterReenrollment.rows[0].privacy_notice_accepted_at).toISOString(),createInput.now);
   assert.equal((await database.query("SELECT count(*)::int AS count FROM devicecontrol.security_audit_events WHERE account_id=$1 AND action='device.privacy_notice.accepted'",[accountId])).rows[0].count,1);
   const consentAfterReenrollment=await database.query("SELECT enabled,state_version,os_permission_state FROM devicecontrol.device_consent_receipts WHERE device_id=$1 AND capability='device_health'",[first.deviceId]);
@@ -989,10 +1253,10 @@ test('password-authenticated Android enrollment is atomic, owner-scoped and rota
   const outsider=await repository.enrollPasswordAuthenticatedDeviceAtomically({...createInput,userId:'not-an-owner',installationId:randomUUID(),credential:{...createInput.credential,familyId:randomUUID(),accessTokenHash:'5'.repeat(64),refreshTokenHash:'6'.repeat(64)}});
   assert.deepEqual(outsider,{status:'unavailable'});
   const thirdNow=new Date(Date.parse(secondNow)+60000).toISOString();
-  const third=await repository.enrollPasswordAuthenticatedDeviceAtomically({...createInput,now:thirdNow,privacyNoticeVersion:'privacy-notice-v3',requiredPrivacyNoticeVersion:'privacy-notice-v3',privacyNoticeAcceptedAt:thirdNow,credential:{...createInput.credential,familyId:randomUUID(),accessTokenHash:'6'.repeat(64),refreshTokenHash:'7'.repeat(64)}});
+  const third=await repository.enrollPasswordAuthenticatedDeviceAtomically({...createInput,now:thirdNow,privacyNoticeVersion:'privacy-notice-v4',requiredPrivacyNoticeVersion:'privacy-notice-v4',privacyNoticeAcceptedAt:thirdNow,credential:{...createInput.credential,familyId:randomUUID(),accessTokenHash:'6'.repeat(64),refreshTokenHash:'7'.repeat(64)}});
   assert.equal(third.deviceId,first.deviceId);
   const upgradedReceipt=await database.query('SELECT privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE id=$1',[first.deviceId]);
-  assert.equal(upgradedReceipt.rows[0].privacy_notice_version,'privacy-notice-v3');
+  assert.equal(upgradedReceipt.rows[0].privacy_notice_version,'privacy-notice-v4');
   assert.equal(new Date(upgradedReceipt.rows[0].privacy_notice_accepted_at).toISOString(),thirdNow);
   assert.equal((await database.query("SELECT count(*)::int AS count FROM devicecontrol.security_audit_events WHERE account_id=$1 AND action='device.privacy_notice.accepted'",[accountId])).rows[0].count,2);
 });
@@ -1005,9 +1269,9 @@ test('challenge redemption persists the accepted privacy notice with device cred
   const challenge=await createEnrollmentChallenge({accountId,label:'Challenge phone',repository,now,createChallenge:()=> 'C'.repeat(43),createApprovalCode:()=> '12345678'});
   const result=await redeemEnrollmentChallenge({challenge:challenge.challenge,approvalCode:challenge.approvalCode,installationId,
     deviceInfo:{manufacturer:'Google',model:'Pixel',androidVersion:'15',androidSdk:35,appVersion:'1.0.0'},consentVersion:'device-consent-v1',
-    privacyNoticeVersion:'privacy-notice-v2',privacyNoticeAcceptedAt:new Date(now).toISOString(),repository,now});
+    privacyNoticeVersion:'privacy-notice-v3',privacyNoticeAcceptedAt:new Date(now).toISOString(),repository,now});
   const device=await database.query('SELECT privacy_notice_version,privacy_notice_accepted_at FROM devicecontrol.devices WHERE id=$1',[result.deviceId]);
-  assert.equal(device.rows[0].privacy_notice_version,'privacy-notice-v2');
+  assert.equal(device.rows[0].privacy_notice_version,'privacy-notice-v3');
   assert.equal(new Date(device.rows[0].privacy_notice_accepted_at).toISOString(),new Date(now).toISOString());
   assert.equal((await database.query("SELECT count(*)::int AS count FROM devicecontrol.security_audit_events WHERE account_id=$1 AND action='device.privacy_notice.accepted'",[accountId])).rows[0].count,1);
 });

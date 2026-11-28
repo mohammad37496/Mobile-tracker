@@ -12,12 +12,15 @@ const pollMs = Math.min(30000, Math.max(250, Number(process.env.WORKER_POLL_INTE
 const repository = new DataRequestRepository();
 const storage = (() => { try { return createObjectStorage(process.env); } catch { return null; } })();
 let stopping = false;
-const shutdownController = new AbortController();
-async function waitFor(ms) {
+const stopController = new AbortController();
+
+export async function waitForWorkerDelay(delayMs, signal) {
   try {
-    await sleep(ms, undefined, { signal: shutdownController.signal });
+    await sleep(delayMs, undefined, { signal });
+    return true;
   } catch (error) {
-    if (error?.name !== 'AbortError') throw error;
+    if (error?.name === 'AbortError') return false;
+    throw error;
   }
 }
 const safeDatabaseErrorLabel = (error) => {
@@ -51,15 +54,17 @@ export async function processExpiredUploadIntentCleanup(repository, storageAdapt
   const intents = await repository.listExpiredUploadIntents({ now, limit });
   let cleaned = 0;
   for (const intent of intents) {
-    await storageAdapter.deleteObjectKey({ objectKey: intent.object_key, uploadUrlExpiresAt: intent.expires_at });
-    await storageAdapter.deleteQuarantineObjects({ objectKey: intent.object_key, uploadUrlExpiresAt: intent.expires_at });
-    const result = await repository.removeExpiredUploadIntentAtomically({
+    const result = await repository.cleanupExpiredUploadIntentAtomically({
       accountId: intent.account_id, intentId: intent.id, objectKey: intent.object_key, workerId, now,
+      cleanupStorage: async ({ objectKey, uploadUrlExpiresAt }) => {
+        await storageAdapter.deleteQuarantineObjects({ objectKey, uploadUrlExpiresAt });
+        await storageAdapter.deleteObjectKey({ objectKey, uploadUrlExpiresAt });
+      },
     });
-    if (!['cleaned', 'not_found'].includes(result.status)) {
+    if (!['cleaned', 'not_found', 'consumed', 'not_expired'].includes(result.status)) {
       throw Object.assign(new Error('Expired upload intent cleanup could not be committed.'), { code: 'upload_intent_cleanup_failed' });
     }
-    cleaned++;
+    if(result.status==='cleaned')cleaned++;
   }
   return cleaned;
 }
@@ -67,8 +72,10 @@ export async function processExpiredUploadIntentCleanup(repository, storageAdapt
 export async function processOneDataRequest(repository, workerId, now = new Date(), storageAdapter = null, { leaseMs = 300000, leaseRenewalIntervalMs = 60000 } = {}) {
   const job = await repository.claimDataRequestJob({ workerId, now, leaseMs });
   if (!job) return false;
-  const requestedRenewalIntervalMs = Number.isSafeInteger(leaseRenewalIntervalMs) && leaseRenewalIntervalMs > 0 ? leaseRenewalIntervalMs : 60000;
-  const renewalIntervalMs = Math.max(1, Math.min(requestedRenewalIntervalMs, Math.max(1, Math.floor(job.leaseMs / 2))));
+  const activeLeaseMs = Math.max(1, Math.floor(job.leaseMs ?? leaseMs));
+  const renewalIntervalMs = Math.max(1, Math.min(Math.floor(activeLeaseMs / 2), Math.floor(leaseRenewalIntervalMs)));
+  const claimedAt = new Date(job.lockedAt ?? now).getTime();
+  let lastLeaseRenewedAt = Number.isFinite(claimedAt) ? claimedAt : Date.now();
   let leaseLost=false;
   let renewalPromise=null;
   const leaseTimer=typeof repository.renewDataRequestJobLease==='function'
@@ -76,31 +83,38 @@ export async function processOneDataRequest(repository, workerId, now = new Date
       if(renewalPromise||leaseLost)return;
       renewalPromise=(async()=>{
         try{
-          const renewed=await repository.renewDataRequestJobLease({job,now:new Date()});
+          const renewalAt=new Date();
+          const renewed=await repository.renewDataRequestJobLease({job,now:renewalAt,leaseMs:activeLeaseMs});
           if(renewed?.status!=='renewed')leaseLost=true;
+          else lastLeaseRenewedAt=renewalAt.getTime();
         }catch{leaseLost=true;}
         finally{renewalPromise=null;}
       })();
     },renewalIntervalMs)
     : null;
   leaseTimer?.unref?.();
-  const assertLease=()=>{if(leaseLost)throw Object.assign(new Error('Data-request worker lease was lost or could not be renewed.'),{code:'job_lease_lost'});};
+  const assertLease=()=>{if(leaseLost||Date.now()-lastLeaseRenewedAt>=activeLeaseMs){leaseLost=true;throw Object.assign(new Error('Data-request worker lease was lost or expired.'),{code:'job_lease_lost'});}};
   try {
     if (job.type === 'export') {
-      const payload = await repository.buildAccountExportSnapshot({ accountId: job.accountId });
+      const payload = await repository.buildAccountExportSnapshot({
+        accountId: job.accountId,
+        requiredOwnerGrantVersion: process.env.OWNER_GRANT_VERSION ?? 'owner-grant-v1',
+        requiredDeviceHealthConsentVersion: process.env.DEVICE_CONSENT_VERSION ?? 'device-consent-v1',
+        requiredPrivacyNoticeVersion: process.env.DEVICE_PRIVACY_NOTICE_VERSION ?? 'privacy-notice-v3',
+      });
       assertLease();
-      await repository.completeExportJob({ job, payload, now: new Date() });
+      await repository.completeExportJob({ job, payload, now: new Date(), leaseMs: activeLeaseMs });
     } else if (job.type === 'delete') {
       const cleanup=await repository.listAccountStorageCleanup({accountId:job.accountId});
       assertLease();
       const activeIntents=cleanup.intents.filter((intent)=>new Date(intent.expires_at).getTime()+60000>new Date(now).getTime());
       if(activeIntents.length){
         const nextExpiry=activeIntents.reduce((earliest,intent)=>new Date(new Date(intent.expires_at).getTime()+60000)<earliest?new Date(new Date(intent.expires_at).getTime()+60000):earliest,new Date(new Date(activeIntents[0].expires_at).getTime()+60000));
-        assertLease();await repository.deferDataRequestJob({job,availableAt:nextExpiry,reason:'upload_intents_pending'});
+        assertLease();await repository.deferDataRequestJob({job,availableAt:nextExpiry,reason:'upload_intents_pending',now:new Date(),leaseMs:activeLeaseMs});
         return true;
       }
       if((cleanup.files.length||cleanup.intents.length)&&(!storageAdapter||typeof storageAdapter.deleteObjectKey!=='function'||typeof storageAdapter.deleteQuarantineObjects!=='function')){
-        assertLease();await repository.deferDataRequestJob({job,availableAt:new Date(Date.now()+5*60*1000),reason:'storage_cleanup_required'});
+        assertLease();await repository.deferDataRequestJob({job,availableAt:new Date(Date.now()+5*60*1000),reason:'storage_cleanup_required',now:new Date(),leaseMs:activeLeaseMs});
         return true;
       }
       for(const file of cleanup.files){
@@ -134,7 +148,7 @@ export async function processOneDataRequest(repository, workerId, now = new Date
         if(!['cleaned','not_found'].includes(removed.status))throw Object.assign(new Error('Expired upload intent cleanup could not be committed.'),{code:'upload_intent_cleanup_failed'});
       }
       assertLease();
-      await repository.completeDeleteJob({ job, now: new Date() });
+      await repository.completeDeleteJob({ job, now: new Date(), leaseMs: activeLeaseMs });
     } else {
       throw Object.assign(new Error('Unsupported job type.'), { code: 'unsupported_job_type' });
     }
@@ -143,7 +157,7 @@ export async function processOneDataRequest(repository, workerId, now = new Date
     if(error?.code==='job_lease_lost'||leaseLost){
       process.stderr.write('Data request ' + job.dataRequestId + ' lease_lost; another worker may reclaim it after expiry\n');
     }else{
-      const result = await repository.failDataRequestJob({job,errorCode:error?.code||'worker_error',now:new Date()});
+      const result = await repository.failDataRequestJob({job,errorCode:error?.code||'worker_error',now:new Date(),leaseMs:activeLeaseMs});
       process.stderr.write('Data request ' + job.dataRequestId + ' ' + result.status + ' (' + (error?.code || 'worker_error') + ')\n');
     }
   } finally {
@@ -161,13 +175,13 @@ async function main() {
       if (!await isWorkerSchemaReady(repository)) {
         if (!schemaPendingLogged) process.stderr.write('Worker paused (schema_migrations_pending)\n');
         schemaPendingLogged = true;
-        await waitFor(Math.max(pollMs, 30000));
+        await waitForWorkerDelay(Math.max(pollMs, 30000), stopController.signal);
         continue;
       }
       schemaPendingLogged = false;
     } catch (error) {
       process.stderr.write('Worker database check failed (' + safeDatabaseErrorLabel(error) + ')\n');
-      await waitFor(Math.max(pollMs, 30000));
+      await waitForWorkerDelay(Math.max(pollMs, 30000), stopController.signal);
       continue;
     }
     await repository.reapExhaustedJobs({ now: new Date() }).catch((error) => {
@@ -180,13 +194,13 @@ async function main() {
       process.stderr.write('Worker cycle failed (' + safeDatabaseErrorLabel(error) + ')\n');
       return false;
     });
-    if (!processed) await waitFor(pollMs);
+    if (!processed) await waitForWorkerDelay(pollMs, stopController.signal);
   }
 }
 
 const entry = process.argv[1] && new URL(import.meta.url).pathname.toLowerCase().endsWith(process.argv[1].replace(/\\/g, '/').toLowerCase());
 if (entry) {
-  const stop = () => { stopping = true; shutdownController.abort(); };
+  const stop = () => { stopping = true; stopController.abort(); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   main().finally(() => shutdownWorkerResources()).catch(() => { process.exitCode = 1; });

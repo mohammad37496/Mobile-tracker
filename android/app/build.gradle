@@ -1,22 +1,39 @@
 apply plugin: 'com.android.application'
-apply plugin: 'com.google.gms.google-services'
 
-def configuredApiBaseUrl = providers.gradleProperty('mobileTrackerApiBaseUrl').orElse('').get()
+// Firebase is an optional delivery enhancement. Local/CI builds and health
+// sync must remain testable without distributing a private project config.
+// When the owner supplies the ignored per-project file, the plugin generates
+// the Firebase resources; otherwise FCM registration safely remains inactive.
+if (file('google-services.json').isFile()) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
+    logger.lifecycle('Mobile Tracker: google-services.json not present; building without FCM project configuration.')
+}
+
+def configuredApiBaseUrl = providers.gradleProperty('mobileTrackerApiBaseUrl')
+    .orElse(providers.environmentVariable('MOBILETRACKER_API_BASE_URL'))
+    // A non-routable reserved placeholder prevents Debug builds from silently targeting production.
+    .orElse('https://staging.invalid/v1').get()
 def escapedApiBaseUrl = configuredApiBaseUrl.replace('\\', '\\\\').replace('"', '\\"')
 def releaseStoreFile = providers.gradleProperty('mobileTrackerReleaseStoreFile')
     .orElse(providers.environmentVariable('MOBILETRACKER_RELEASE_STORE_FILE')).orNull
 def releaseStorePassword = providers.environmentVariable('MOBILETRACKER_RELEASE_STORE_PASSWORD').orNull
 def releaseKeyAlias = providers.environmentVariable('MOBILETRACKER_RELEASE_KEY_ALIAS').orNull
 def releaseKeyPassword = providers.environmentVariable('MOBILETRACKER_RELEASE_KEY_PASSWORD').orNull
+// Local/release builds default to the project's current API 37 target. CI may
+// select an older installed SDK platform when the newest preview is not yet
+// published in Google's public SDK repository.
+def configuredCompileSdk = providers.gradleProperty('mobileTrackerCompileSdk').orElse('37').get().toInteger()
+def configuredTargetSdk = providers.gradleProperty('mobileTrackerTargetSdk').orElse('37').get().toInteger()
 
 android {
     namespace 'dev.mobiletracker.companion'
-    compileSdk 37
+    compileSdk configuredCompileSdk
 
     defaultConfig {
         applicationId 'dev.mobiletracker.companion'
         minSdk 26
-        targetSdk 37
+        targetSdk configuredTargetSdk
         versionCode 1
         versionName '0.1.0'
         buildConfigField 'String', 'API_BASE_URL', '"' + escapedApiBaseUrl + '"'
@@ -24,6 +41,13 @@ android {
 
     buildFeatures {
         buildConfig true
+    }
+
+    lint {
+        // FCM's library manifest declares POST_NOTIFICATIONS for its generic
+        // display-notification path. This app sends/receives data-only sync
+        // commands and never requests the runtime permission or posts alerts.
+        disable 'NotificationPermission'
     }
 
     signingConfigs {
@@ -61,7 +85,7 @@ tasks.register('validateMobileTrackerReleaseConfiguration') {
         def validApi = false
         try {
             def uri = new URI(configuredApiBaseUrl.trim().replaceAll('/+$', ''))
-            validApi = uri.scheme?.equalsIgnoreCase('https') && uri.host && !uri.userInfo && !uri.query && !uri.fragment && uri.path.endsWith('/v1')
+            validApi = uri.scheme?.equalsIgnoreCase('https') && uri.host && !uri.host.toLowerCase().endsWith('.invalid') && !uri.userInfo && !uri.query && !uri.fragment && uri.path.endsWith('/v1')
         } catch (Exception ignored) {
             validApi = false
         }
@@ -72,7 +96,26 @@ tasks.register('validateMobileTrackerReleaseConfiguration') {
     }
 }
 
+tasks.register('validateMobileTrackerApiBaseUrl') {
+    doLast {
+        def validApi = false
+        try {
+            def uri = new URI(configuredApiBaseUrl.trim().replaceAll('/+$', ''))
+            validApi = uri.scheme?.equalsIgnoreCase('https') && uri.host && !uri.userInfo &&
+                !uri.query && !uri.fragment && uri.path.replaceAll('/+$', '').endsWith('/v1')
+        } catch (Exception ignored) {
+            validApi = false
+        }
+        if (!validApi) {
+            throw new GradleException('Android build blocked; configure mobileTrackerApiBaseUrl as an HTTPS /v1 URL.')
+        }
+    }
+}
+
 tasks.configureEach { task ->
+    if (task.name == 'preDebugBuild' || task.name == 'preReleaseBuild') {
+        task.dependsOn(tasks.named('validateMobileTrackerApiBaseUrl'))
+    }
     if (task.name == 'preReleaseBuild') task.dependsOn(tasks.named('validateMobileTrackerReleaseConfiguration'))
 }
 
