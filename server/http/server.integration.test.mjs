@@ -20,6 +20,26 @@ class EmbeddedPostgresPool {
   }
 }
 
+test('JSON parser failures retain stable 400 and 413 client error contracts', async (t) => {
+  const repository = { async consumeAtomically() { return { allowed: true, remaining: 119, retryAfterSeconds: 1 }; } };
+  const server = createApiServer({ repository, storage: null, env: { NODE_ENV: 'test' } });
+  await new Promise((resolve, reject) => {
+    server.listen(0, '127.0.0.1', resolve);
+    server.once('error', reject);
+  });
+  t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  const url = `http://127.0.0.1:${server.address().port}/v1/auth/device/refresh`;
+  const headers = { 'content-type': 'application/json' };
+
+  const malformed = await fetch(url, { method: 'POST', headers, body: '{' });
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json()).error, 'invalid_json');
+
+  const oversized = await fetch(url, { method: 'POST', headers, body: ' '.repeat(1024 * 1024 + 1) });
+  assert.equal(oversized.status, 413);
+  assert.equal((await oversized.json()).error, 'payload_too_large');
+});
+
 function ownerToken(secret, claims) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const header = encode({ alg: 'HS256', typ: 'JWT' });

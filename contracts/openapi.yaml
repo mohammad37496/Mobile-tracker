@@ -177,6 +177,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DeviceTokenPair' }
+        '400': { description: Malformed JSON request body }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { description: Refresh replay detected; device credential family revoked }
         '422': { $ref: '#/components/responses/InvalidRequest' }
