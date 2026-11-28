@@ -124,9 +124,12 @@ test('migrations 0014-0016 recover from partially pre-existing DDL and remain re
   }
 
   // Simulate a retry after some DDL from each migration already exists.
-  await database.exec("ALTER TABLE devicecontrol.notification_metadata_events ADD COLUMN app_label varchar(80) NOT NULL DEFAULT 'برنامه ناشناس', ADD COLUMN notification_key_hash char(64); CREATE UNIQUE INDEX notification_metadata_key_idx ON devicecontrol.notification_metadata_events(device_id, notification_key_hash) WHERE notification_key_hash IS NOT NULL;");
+  await database.exec("ALTER TABLE devicecontrol.notification_metadata_events ADD COLUMN app_label varchar(80) NOT NULL DEFAULT 'برنامه ناشناس', ADD COLUMN notification_key_hash char(64), ADD COLUMN status text; CREATE UNIQUE INDEX notification_metadata_key_idx ON devicecontrol.notification_metadata_events(device_id, notification_key_hash) WHERE notification_key_hash IS NOT NULL;");
   await database.exec('ALTER TABLE devicecontrol.devices ADD COLUMN privacy_notice_version text;');
   await database.exec('CREATE UNIQUE INDEX account_members_account_user_role_uq ON devicecontrol.account_members(account_id,user_id,role);');
+  const ids = await seedAccount(database);
+  await database.query("INSERT INTO devicecontrol.notification_metadata_events(id,device_id,event_id,sequence,package_name,category,posted_at,received_at,status) VALUES($1,$2,$3,1,'com.example.app','message',now(),now(),'removed')", [randomUUID(), ids.deviceId, randomUUID()]);
+  await database.query("INSERT INTO devicecontrol.notification_metadata_events(id,device_id,event_id,sequence,package_name,category,posted_at,received_at,status) VALUES($1,$2,$3,2,'com.example.app','message',now(),now(),NULL)", [randomUUID(), ids.deviceId, randomUUID()]);
 
   for (const migration of [migration14, migration15, migration16, migration14, migration15, migration16]) await database.exec(migration);
   const columns = await database.query("SELECT table_name,column_name FROM information_schema.columns WHERE table_schema='devicecontrol' AND ((table_name='notification_metadata_events' AND column_name IN ('app_label','notification_key_hash','status','removed_at')) OR (table_name='devices' AND column_name IN ('privacy_notice_version','privacy_notice_accepted_at')))");
@@ -135,6 +138,11 @@ test('migrations 0014-0016 recover from partially pre-existing DDL and remain re
   assert.equal(indexes.rows.length, 5);
   const constraint = await database.query("SELECT convalidated FROM pg_constraint WHERE conrelid='devicecontrol.devices'::regclass AND conname='devices_privacy_notice_receipt_pair_ck'");
   assert.equal(constraint.rows[0].convalidated, true);
+  const notificationStatusConstraint = await database.query("SELECT convalidated FROM pg_constraint WHERE conrelid='devicecontrol.notification_metadata_events'::regclass AND conname='notification_metadata_events_status_ck'");
+  assert.equal(notificationStatusConstraint.rows[0].convalidated, true);
+  await assert.rejects(database.query("UPDATE devicecontrol.notification_metadata_events SET status='unknown' WHERE device_id=$1", [ids.deviceId]));
+  const notificationStatus = await database.query('SELECT status FROM devicecontrol.notification_metadata_events WHERE device_id=$1 ORDER BY sequence', [ids.deviceId]);
+  assert.deepEqual(notificationStatus.rows.map((row) => row.status), ['removed', 'active']);
   const credentials = await database.query("SELECT to_regclass('devicecontrol.account_member_credentials') IS NOT NULL AS exists");
   assert.equal(credentials.rows[0].exists, true);
 });
