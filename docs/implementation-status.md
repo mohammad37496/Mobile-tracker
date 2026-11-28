@@ -13,7 +13,8 @@ Location, installed-app inventory, files, SMS/calls, personal content, app-usage
 | Layer | Current implementation |
 |---|---|
 | Android | Native Kotlin app, owner-password enrollment, independent per-install device credentials encrypted with Android Keystore, mandatory versioned privacy notice, separate health/notification consent, JobScheduler heartbeat and optional FCM data-only sync command |
-| Backend | Node.js 24 ESM API, same-origin RTL dashboard hosting, private owner/member authentication, account/device authorization, transactional capability gates, rate limiting and security audit |
+| Backend | Node.js 24 ESM API, same-origin public landing page at `/` and private RTL dashboard at `/dashboard`, private owner/member authentication, account/device authorization, transactional capability gates, rate limiting and security audit |
+| Web | Persian RTL public product page and private device dashboard; same-origin API, short-lived HttpOnly session cookie and CSRF protection |
 | Membership | Existing `account_members` roles `owner/admin/reader`; migration 0016 adds scrypt credentials for admin/reader linked by FK to existing membership rows; no parallel account system |
 | Database | PostgreSQL, schema `devicecontrol`, additive migrations 0001–0016, SHA-256 migration checksums and advisory-lock migration runner |
 | Worker | Independent child process under the same Docker App supervisor; durable data-request queue, lease renewal, retries, retention and fail-closed legacy cleanup |
@@ -26,14 +27,14 @@ The active Liara app list contains only `mobile-tracker`; no separate worker app
 
 | Check | Result | Qualification |
 |---|---|---|
-| Backend tests | Last full-suite run before the latest worker inventory test: 201 tests, 199 passed, 0 failed, 2 intentionally skipped. Latest worker/readiness/migration focused run: 30/30 passed; PostgreSQL PGlite integration: 36/36 passed | The latest readiness tests independently remove each of 25 required relations at both function and HTTP `/readyz` level. The PGlite run covers partial/repeated 0014–0016 DDL. Migration-runner checksum/order behavior has source-level regression coverage, not an end-to-end runner harness. Full `npm.cmd test` should be rerun after the current integration batch. Earlier `npm.cmd audit --omit=dev`: 0 vulnerabilities |
+| Backend tests | Latest full `npm.cmd test`: 211 tests, 209 passed, 0 failed, 2 intentionally skipped | Includes runtime migration-runner tests, PostgreSQL PGlite integration, 25-relation worker/API readiness checks and public/private page route tests. Earlier `npm.cmd audit --omit=dev`: 0 vulnerabilities |
 | Backend dependencies | `firebase-admin` upgraded to 14.5.1; ESM app/messaging imports pass; `npm.cmd audit --omit=dev`: 0 vulnerabilities | Source uses ESM entry points and Node 24; no legacy namespace API is used |
-| Web | `npm.cmd ci`, latest full suite 53/53 tests, `npm.cmd run build`: success | Includes fail-closed owner grant version handling for configurable `OWNER_GRANT_VERSION`; built `dist/app.js` and grant helper match source. Static RTL dashboard output contains 10 checked assets; no database URL or browser bearer-token storage. Earlier `npm.cmd audit --omit=dev`: 0 vulnerabilities |
+| Web | Latest full suite 55/55 tests, `npm.cmd run build`: success | Includes the public landing page, `/dashboard` private route, local-asset checks, and fail-closed owner grant version handling. Build checks 11 page/module assets; no database URL or browser bearer-token storage |
 | Android | Gradle 9.9.3; latest unit suite 53/53; `assembleDebug` success; `lintDebug` success | Includes explicit notification-withdrawal clearing local consent/outbox and package-name validation matching backend grammar. Debug APK rebuilt after these fixes with `-PmobileTrackerApiBaseUrl=https://mobile-tracker.liara.run/v1`; generated `BuildConfig.API_BASE_URL` verified. Current APK: `android/app/build/outputs/apk/debug/app-debug.apk` (3,937,824 bytes; SHA-256 `2F74AE3659C4CE6D1BD6ECBA85CD18297F56EDA20663FA76F80CF6F6B88ED546`). Privacy notice and notification/permission dialogs have Persian/English resources; policy remains `privacy-notice-v2` because only localization changed. No emulator or physical device was available for end-to-end testing |
 | Android release | `validateMobileTrackerReleaseConfiguration` intentionally fails without the existing private signing keystore and its four environment variables | The supplied HTTPS `/v1` API URL passed validation; no signing key/password was read or generated |
 | Debug API target | The default build still has an empty API URL; the current debug artifact embeds `https://mobile-tracker.liara.run/v1` | The URL is a public endpoint, not a credential. Debug signing is not a production release |
 | Docker context | Regression test confirms Android source, local properties, Firebase client config, signing material and service-account JSON are excluded | Docker CLI/Engine is unavailable locally; remote Liara build has not been run |
-| Git | This workspace is not a Git worktree. GitHub `mohammad37496/Mobile-tracker` has only `main` (SHA `123af9ab98405017444ad1e98c9165e0ed9d4659`) and its tree contains only `README.md` | A nearby `D:\hirmand\DeviceControl` repository is only a possible predecessor: it has no configured remote, HEAD `d5aa9a3`, ten migrations, and extensive user modifications/untracked files; common source files differ. It is not safe to treat it as the target repository or copy its `.git` metadata. No commit, push or PR was made |
+| Git | GitHub PR [#1](https://github.com/mohammad37496/Mobile-tracker/pull/1) merged; `main` is `9321ad088e361e99691f35aa41b98f59a0b13179` and contains the complete 174-file application source | The workspace initially had no `.git` and the remote contained only a README. A local repository was initialized from the existing `main` commit, the source was published on `feature/public-landing-20261128`, and PR #1 was squash-merged. No predecessor repository metadata was copied |
 
 ## Live Liara and PostgreSQL evidence
 
@@ -45,11 +46,11 @@ The active Liara app list contains only `mobile-tracker`; no separate worker app
 | Container runtime | Node.js 24.22.3 |
 | `/healthz` | HTTP 200 |
 | `/readyz` | HTTP 200 with `{"status":"ready"}` from the live API, despite the database ledger being at 0013; this is a confirmed false-positive from stale deployed readiness code |
-| Dashboard static modules | `/src/dashboard-ui.mjs` and `/src/dashboard-members.mjs` both return HTTP 404. Current source allowlist, local `web/dist` hashes and focused HTTP regression test are correct; live HTML/JS bundle is materially older |
+| Dashboard static modules | Live `/landing.css` and `/dashboard` both return HTTP 404; `/` still serves the old dashboard title. Current source serves the landing page at `/` and dashboard at `/dashboard`; deployment is pending |
 | Production migration ledger | Read-only query confirms 13 migrations recorded; latest `0013_fcm_device_tokens.sql`; 0014, 0015 and 0016 are pending; `account_member_credentials` is absent |
 | Deployed source | Live dashboard bundle is older than local built assets; deployed API readiness is older than current source's 0016/schema checks |
 | Worker log | Release v16 recorded `Worker paused (schema_migrations_pending)` at startup. Older v7 logs showed `42P01` before the worker readiness gate was corrected |
-| Backup | `liara db backup list --name theglobalinformationnetwork --output json` returned `[]`. No provider-native backup has been confirmed in Liara Console |
+| Backup | `liara db backup list --name theglobalinformationnetwork --output json` returned `[]`. `liara db backup create` failed because the PostgreSQL service is private and not reachable through the CLI backup flow. No provider-native backup has been confirmed in Liara Console |
 | Production changes in this pass | No backup, migration, deploy, environment mutation, DNS change or production data write was performed |
 
 The local API source requires migrations 0013–0016, the relevant schema objects and the existing owner membership before `/readyz` succeeds. Worker readiness now checks every relation used by worker jobs and maintenance, as well as migration markers. The deployed image/bundle is stale and must be replaced with the current `server/Dockerfile` image. The current database ledger is missing 0014–0016; do not treat the old image's `/readyz` 200 as a release gate. No production migration or deployment is allowed until a valid provider-native backup is confirmed.
@@ -69,7 +70,7 @@ The static APK audit and operational acceptance register are maintained in [`apk
 - Documented all four previously undocumented active owner notification routes; normalized allowlist update responses to the public camelCase projection and added end-to-end coverage for allowlist read/update, metadata history and audited deletion. A route-coverage regression now ensures every active registered API route appears in OpenAPI while intentionally disabled legacy routes remain undocumented.
 - Added a static APK reference parity matrix and explicit safe-scope decisions in `docs/apk-reference-parity.md`.
 - Moved the privacy notice and notification/permission dialog copy into matching Persian and English Android resources; kept `privacy-notice-v2` because this is a translation of the same policy, not a new consent scope.
-- Investigated local Git provenance: the target workspace has no `.git`; the declared GitHub repository has only a README; `D:\hirmand\DeviceControl` is a dirty, remote-less predecessor candidate and was left untouched.
+- Investigated local Git provenance: the target workspace initially had no `.git` and the declared GitHub repository had only a README; published the complete source and merged PR #1. `D:\hirmand\DeviceControl` remains an unrelated dirty, remote-less predecessor candidate and was left untouched.
 - Moved the three flagged Android UI strings into resources, added English translations, documented Persian as the default locale and suppressed the two intentional synchronous preference commits used to persist notification consent before opening OS settings.
 - Updated Gradle wrapper to 9.9.3 and reran Android tests, debug assembly and lint successfully.
 - Updated README and architecture/deployment documents to reflect member credentials, current notification metadata scope, one-App worker deployment and live migration/backup state.
@@ -77,6 +78,7 @@ The static APK audit and operational acceptance register are maintained in [`apk
 - Added exact source-derived regression coverage that the worker's 25-relation readiness inventory equals all `devicecontrol.*` relations used by `DataRequestRepository` (including maintenance SQL), the migration runner and migration 0016. Every relation is individually tested as missing in both `isWorkerSchemaReady` and HTTP `/readyz`. PGlite verifies migrations 0014–0016 recover from partially pre-existing DDL and can be reapplied. Latest focused worker/readiness/migration tests passed 30/30 and PostgreSQL integration passed 36/36. Migration runner checksum/order assertions are static source-contract tests; runtime runner harness remains absent.
 - Fixed notification-consent withdrawal so local consent, activation state and pending metadata are cleared before server revocation; aligned manually entered Android package-name validation with the backend's segment grammar. Android 53/53 tests, debug assembly and lint passed.
 - Fixed dashboard notification grant/revoke to use the server-returned `acceptedGrantVersion` instead of hardcoding the default disclosure version. Web 53/53 tests and build passed.
+- Added the public Persian RTL product page at `/` with product overview, safe capabilities, consent/privacy explanation, onboarding steps and private-dashboard links. Moved the private dashboard route to `/dashboard`; the API remains same-origin under `/v1`. Web 55/55 tests and build passed.
 
 ## Remaining release blockers
 
@@ -89,4 +91,4 @@ The static APK audit and operational acceptance register are maintained in [`apk
 
 ## Safety status
 
-No secret values, passwords, database URL or signing material were read or printed. Liara environment variable names were inspected only. Production PostgreSQL was queried read-only for migration count/latest version. No production migration/deploy/backup, DNS change, destructive cleanup, Git operation or user-data deletion occurred.
+No secret values, passwords, database URL or signing material were read or printed. Liara environment variable names were inspected only. Production PostgreSQL was queried read-only for migration count/latest version. A provider backup was attempted through Liara CLI but failed because the database is private; the backup list remains empty. No production migration/deploy, DNS change, destructive cleanup or user-data deletion occurred.
