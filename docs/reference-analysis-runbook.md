@@ -35,3 +35,4 @@ The script verifies the SHA-256 before running REA. It captures doctor/capabilit
 - Ghidra is not configured and Hopper is unsupported on Windows, so native function decompilation is not available. REA artifact inspection did complete for each extracted ELF file.
 - APK signature verification fails with a v2 chunked SHA-256 digest mismatch. Keep the APK static-only; do not install or execute it.
 
+\n
