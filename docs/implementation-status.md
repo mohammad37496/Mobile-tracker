@@ -40,20 +40,20 @@ The active Liara app list contains only `mobile-tracker`; no separate worker app
 
 | Item | Observed state |
 |---|---|
-| Liara app | `mobile-tracker`, `ACTIVE`; only active app returned by app listing |
+| Liara app | `mobile-tracker`, `ACTIVE`; release `v17` deployed from GitHub `main` SHA `fcb2c2753e14016e9a51ee40c8b4d9a8e7ece9b9` (2026-11-28 23:09 UTC); API started and Worker remains safely paused |
 | PostgreSQL service | `theglobalinformationnetwork`, `OK`; app can connect over its private network |
 | App environment | 13 variable names are configured, including database, JWT, owner, web origin and Firebase/FCM settings; values were not read or printed |
 | Container runtime | Node.js 24.22.3 |
 | `/healthz` | HTTP 200 |
-| `/readyz` | HTTP 200 with `{"status":"ready"}` from the live API, despite the database ledger being at 0013; this remains a confirmed false-positive from stale deployed readiness code |
-| Public and dashboard routes | Live `/landing.css` and `/dashboard` return HTTP 404; `/` still serves the old dashboard title. The merged source serves the landing page at `/` and dashboard at `/dashboard`; deployment is pending |
-| Production migration ledger | Read-only query of `devicecontrol.schema_migrations` confirms exactly 13 rows: `0001`–`0013`, including `0012_device_sync_controls.sql`; 0014, 0015 and 0016 are pending; `account_member_credentials` is absent |
-| Deployed source | Live dashboard bundle is older than local built assets; deployed API readiness is older than current source's 0016/schema checks |
-| Worker log | Release v16 recorded `Worker paused (schema_migrations_pending)` at startup. Older v7 logs showed `42P01` before the worker readiness gate was corrected |
+| `/readyz` | HTTP 503 with `{"status":"not_ready","error":"schema_migrations_pending"}` from release v17; this is the expected fail-closed result until migrations 0014–0016 are applied |
+| Public and dashboard routes | Live `/`, `/landing.css`, `/public-pages.css`, `/features`, `/help`, `/about`, `/dashboard`, `/app.js`, `/styles.css` and dashboard modules return HTTP 200. Persian RTL page titles and content verified; previous 404s are resolved |
+| Production migration ledger | Read-only query of `devicecontrol.schema_migrations` confirms exactly 13 rows: `0001`–`0013`, including `0012_device_sync_controls.sql`; 0014, 0015 and 0016 are pending |
+| Deployed source | Release v17 was built by Liara remote Docker builder from merged `main` SHA `fcb2c2753e14016e9a51ee40c8b4d9a8e7ece9b9`; image build and release creation succeeded |
+| Worker log | Release v17 reports API listening on port 3000 and `Worker paused (schema_migrations_pending)`; worker does not process jobs against the incomplete ledger |
 | Backup | `liara db backup list --name theglobalinformationnetwork --output json` returned `[]`. `liara db backup create` failed because the PostgreSQL service is private and not reachable through the CLI backup flow. No provider-native backup has been confirmed in Liara Console |
-| Production changes in this pass | No backup, migration, deploy, environment mutation, DNS change or production data write was performed |
+| Production changes in this pass | App release v17 was deployed. No backup, migration, environment mutation, DNS change or production database data write was performed |
 
-The merged API and worker readiness now require every migration marker in the checked-in ledger from `0001` through `0016`, all 25 required relations and the existing owner membership before `/readyz` succeeds. A regression test compares the readiness ledger exactly to every checked-in migration filename. The deployed image is stale and still returns a false-positive `/readyz` 200; it must be replaced with the current `server/Dockerfile` image. The production database has migrations 0014–0016 pending; do not treat the old image's `/readyz` 200 as a release gate. No production migration or deployment is allowed until a valid provider-native backup is confirmed.
+The deployed v17 API and worker readiness require every migration marker in the checked-in ledger from `0001` through `0016`, all 25 required relations and the existing owner membership before `/readyz` succeeds. A regression test compares the readiness ledger exactly to every checked-in migration filename. The production database has only `0001`–`0013`, so `/readyz` returns 503 and the Worker remains paused by design. This release updated the app image and public pages only; no migration was run. Do not run `node db/migrate.mjs` until a successful provider-native backup is visible in Liara Console.
 
 ## APK reference parity
 
@@ -81,15 +81,16 @@ The static APK audit and operational acceptance register are maintained in [`apk
 - Added the public Persian RTL product page at `/` with product overview, safe capabilities, consent/privacy explanation, onboarding steps and private-dashboard links. Moved the private dashboard route to `/dashboard`; the API remains same-origin under `/v1`. Web 55/55 tests and build passed.
 - Added public `/features`, `/help` and `/about` pages with Persian RTL content, mobile dropdown navigation, installation/consent guide and FAQ. The pages describe only implemented product capabilities and explicitly identify unsupported surveillance features as out of scope. Web 58/58 tests and 12-asset build passed; backend 213 tests (211 passed, 2 intentionally skipped) and static-route regression passed.
 - Fixed API and Worker readiness to require the complete ordered migration ledger `0001`–`0016`, including `0012`; added exact directory/ledger parity coverage. PR #3 merged as `a24e8b3f63ad4e2dadbb87476b97f0c7c2122dba`; GitHub Actions CI passed both Backend tests and Web tests/build jobs.
+- Deployed release `v17` from merged `main` SHA `fcb2c2753e14016e9a51ee40c8b4d9a8e7ece9b9` using Liara's remote Docker builder. Live root, stylesheets, feature/help/about pages, dashboard and its JavaScript modules all return 200; `/healthz` is 200, public privacy-notice version is `privacy-notice-v2`, and unauthenticated owner/session endpoints return 401. `/readyz` returns the expected 503 while migrations 0014–0016 are pending; Worker logs confirm `schema_migrations_pending` pause. No DB migration or data write occurred.
 
 ## Remaining release blockers
 
 1. Create and verify a provider-native backup of `theglobalinformationnetwork` in Liara Console. Do not expose the private database publicly just to run a workstation backup.
-2. After backup, deploy the current source using `liara deploy --path . --platform docker --app mobile-tracker --port 3000 --dockerfile server/Dockerfile` (Liara remote build; local Docker Engine is unavailable).
-3. From the newly deployed app container, run `node db/migrate.mjs`. This applies pending 0014–0016 with the existing advisory lock/checksum safeguards. Then verify `/readyz` returns 200 and the worker is no longer paused.
-4. Smoke-test owner login, admin/reader login and role restrictions, member create/update/delete, device enrollment, privacy notice acceptance, owner grant/device consent, heartbeat/history, notification metadata opt-in/allowlist, FCM sync command and account pause/revoke behavior.
+2. After backup, run `liara app shell --app mobile-tracker --command 'node db/migrate.mjs'` against the already deployed v17 container. This applies pending 0014–0016 with the existing advisory lock/checksum safeguards.
+3. Verify the production ledger is exactly 0001–0016, `/readyz` returns 200, Worker no longer logs `schema_migrations_pending`, and `account_member_credentials` exists. Then smoke-test owner login, admin/reader login and role restrictions, member create/update/delete, device enrollment, privacy notice acceptance, owner grant/device consent, heartbeat/history, notification metadata opt-in/allowlist, FCM sync command and account pause/revoke behavior.
+4. The Liara CLI warned that the default `mobile-tracker.liara.run` subdomain is valid for one week after first deployment. Add a custom domain in Liara Console for a stable production address; no custom domain or DNS change has been configured.
 5. Build the production Android APK only with the user's existing signing keystore supplied through `MOBILETRACKER_RELEASE_STORE_FILE`, `MOBILETRACKER_RELEASE_STORE_PASSWORD`, `MOBILETRACKER_RELEASE_KEY_ALIAS` and `MOBILETRACKER_RELEASE_KEY_PASSWORD`; never generate a replacement key without confirming upgrade/signing continuity.
-6. Run physical-device tests for enrollment, Android permission revocation, JobScheduler/Doze behavior, FCM delivery and unlink. No device/emulator was available in this pass.
+6. Run physical-device tests for enrollment, Android permission revocation, JobScheduler/Doze behavior, FCM delivery and unlink. Preserve the connected test phone; do not unlink/reset it until the user confirms final acceptance.
 
 ## Safety status
 

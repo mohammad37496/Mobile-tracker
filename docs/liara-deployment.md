@@ -90,7 +90,7 @@ npm.cmd run db:migrate
 liara deploy --path . --platform docker --app mobile-tracker --port 3000 --dockerfile server/Dockerfile
 ```
 
-Supervisor متغیرهای محرمانه ورود مالک را فقط به پردازش API و متغیرهای Object Storage را فقط به پردازش Worker می‌دهد. Worker به `OWNER_*`، `AUTH_JWT_*` یا `WEB_ORIGIN` نیاز ندارد. هر دو پردازش از `DATABASE_URL` و `DATABASE_SSL` مشترک استفاده می‌کنند. `WORKER_POLL_INTERVAL_MS` اختیاری است و پیش‌فرض آن 1500 میلی‌ثانیه است. Worker پورت عمومی جداگانه ندارد. Docker healthcheck از `/healthz` برای liveness استفاده می‌کند تا اولین استقرار پیش از migration هم قابل انجام باشد؛ پس از migration و bootstrap مالک باید `/readyz` را جداگانه با پاسخ 200 تأیید کنید.
+Supervisor متغیرهای محرمانه ورود مالک را فقط به پردازش API و متغیرهای Object Storage را فقط به پردازش Worker می‌دهد. Worker به `OWNER_*`، `AUTH_JWT_*` یا `WEB_ORIGIN` نیاز ندارد. هر دو پردازش از `DATABASE_URL` و `DATABASE_SSL` مشترک استفاده می‌کنند. `WORKER_POLL_INTERVAL_MS` اختیاری است و پیش‌فرض آن 1500 میلی‌ثانیه است. Worker پورت عمومی جداگانه ندارد. Docker healthcheck از `/healthz` برای liveness استفاده می‌کند تا اولین استقرار پیش از migration هم قابل انجام باشد؛ پس از migration و bootstrap مالک باید `/readyz` را جداگانه با پاسخ 200 تأیید کنید. در 2026-11-28 نسخه `v17` از SHA `fcb2c2753e14016e9a51ee40c8b4d9a8e7ece9b9` با remote builder لیارا deploy شد؛ صفحات `/`، `/features`، `/help`، `/about`، `/dashboard` و assetهای محلی پاسخ 200 دارند. تا قبل از migrationهای 0014–0016، پاسخ `/readyz` عمداً 503 و Worker در وضعیت `schema_migrations_pending` می‌ماند.
 
 پس از deploy تصویر جدید، migrationها را در کانتینر متصل به شبکه خصوصی اجرا کنید:
 
