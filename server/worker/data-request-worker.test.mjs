@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, readdir } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { isWorkerSchemaReady } from './data-request-worker.mjs';
 import { checkWorkerReadiness, WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from './schema-readiness.mjs';
 
@@ -54,6 +58,45 @@ test('worker stays paused until the FCM migration is recorded', async () => {
   const repository = repositoryWithSchema({ latestMigration: false });
   assert.equal(await isWorkerSchemaReady(repository), false);
   assert.equal(repository.queries.length, 2);
+});
+
+test('worker interrupts schema-readiness backoff on SIGTERM and exits before the host shutdown deadline', { skip: process.platform === 'win32' }, async (t) => {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./data-request-worker.mjs', import.meta.url))], {
+    env: {
+      NODE_ENV: 'test',
+      DATABASE_URL: 'postgresql://127.0.0.1:1/mobile_tracker_shutdown_test',
+      DATABASE_SSL: 'disable',
+      WORKER_POLL_INTERVAL_MS: '30000',
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  });
+
+  let stderr = '';
+  const readinessFailure = new Promise((resolve, reject) => {
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+      if (stderr.includes('Worker database check failed')) resolve();
+    });
+    child.once('error', reject);
+  });
+  await Promise.race([
+    readinessFailure,
+    delay(5000).then(() => { throw new Error(`Worker did not reach database backoff: ${stderr}`); }),
+  ]);
+
+  const stoppingAt = Date.now();
+  child.kill('SIGTERM');
+  const [code, signal] = await Promise.race([
+    once(child, 'exit'),
+    delay(2000).then(() => { throw new Error('Worker did not exit promptly after SIGTERM.'); }),
+  ]);
+  assert.equal(signal, null);
+  assert.equal(code, 0);
+  assert.ok(Date.now() - stoppingAt < 2000);
 });
 
 test('worker readiness requires every migration in the complete ordered ledger', async () => {

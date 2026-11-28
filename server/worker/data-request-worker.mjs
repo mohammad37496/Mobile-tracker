@@ -12,6 +12,14 @@ const pollMs = Math.min(30000, Math.max(250, Number(process.env.WORKER_POLL_INTE
 const repository = new DataRequestRepository();
 const storage = (() => { try { return createObjectStorage(process.env); } catch { return null; } })();
 let stopping = false;
+const shutdownController = new AbortController();
+async function waitFor(ms) {
+  try {
+    await sleep(ms, undefined, { signal: shutdownController.signal });
+  } catch (error) {
+    if (error?.name !== 'AbortError') throw error;
+  }
+}
 const safeDatabaseErrorLabel = (error) => {
   const name = typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : 'Error';
   const code = [error?.code, error?.cause?.code].find((value) => typeof value === 'string' && /^[A-Za-z0-9_]{1,48}$/.test(value));
@@ -153,13 +161,13 @@ async function main() {
       if (!await isWorkerSchemaReady(repository)) {
         if (!schemaPendingLogged) process.stderr.write('Worker paused (schema_migrations_pending)\n');
         schemaPendingLogged = true;
-        await sleep(Math.max(pollMs, 30000));
+        await waitFor(Math.max(pollMs, 30000));
         continue;
       }
       schemaPendingLogged = false;
     } catch (error) {
       process.stderr.write('Worker database check failed (' + safeDatabaseErrorLabel(error) + ')\n');
-      await sleep(Math.max(pollMs, 30000));
+      await waitFor(Math.max(pollMs, 30000));
       continue;
     }
     await repository.reapExhaustedJobs({ now: new Date() }).catch((error) => {
@@ -172,13 +180,13 @@ async function main() {
       process.stderr.write('Worker cycle failed (' + safeDatabaseErrorLabel(error) + ')\n');
       return false;
     });
-    if (!processed) await sleep(pollMs);
+    if (!processed) await waitFor(pollMs);
   }
 }
 
 const entry = process.argv[1] && new URL(import.meta.url).pathname.toLowerCase().endsWith(process.argv[1].replace(/\\/g, '/').toLowerCase());
 if (entry) {
-  const stop = () => { stopping = true; };
+  const stop = () => { stopping = true; shutdownController.abort(); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
   main().finally(() => shutdownWorkerResources()).catch(() => { process.exitCode = 1; });

@@ -46,7 +46,8 @@ export class PostgresRepository {
   }
   async isActiveAccountMember({accountId,userId,role}) {
     const {rows}=await this.pool.query(`SELECT 1 FROM devicecontrol.accounts a JOIN devicecontrol.account_members m ON m.account_id=a.id
-      WHERE a.id=$1 AND a.status='active' AND a.deleted_at IS NULL AND m.user_id=$2 AND m.role=$3`,[accountId,userId,role]); return rows.length>0;
+      WHERE a.id=$1 AND a.status='active' AND a.deleted_at IS NULL AND (m.role='owner' OR a.deletion_requested_at IS NULL)
+        AND m.user_id=$2 AND m.role=$3`,[accountId,userId,role]); return rows.length>0;
   }
   async findAccountMemberCredential({accountId,username}) {
     const normalized=String(username??'').toLowerCase();
