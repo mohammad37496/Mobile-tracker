@@ -31,7 +31,10 @@
     <string name="permission_notification_not_granted">دسترسی اعلان Android: فعال نشده</string>
     <string name="permission_notification_consent_off">رضایت اعلان: خاموش</string>
     <string name="permission_notification_no_apps">هیچ برنامه‌ای در این گوشی انتخاب نشده است</string>
-    <string name="permission_notification_apps_selected">دسترسی اعلان فعال است؛ %1$d برنامه در این گوشی انتخاب شده‌اند</string>
+    <plurals name="permission_notification_apps_selected">
+        <item quantity="one">دسترسی اعلان فعال است؛ %1$d برنامه در این گوشی انتخاب شده است</item>
+        <item quantity="other">دسترسی اعلان فعال است؛ %1$d برنامه در این گوشی انتخاب شده‌اند</item>
+    </plurals>
     <string name="permission_health_not_connected">سلامت دستگاه: دستگاه متصل نیست</string>
     <string name="permission_health_owner_grant_off">سلامت دستگاه: مجوز مالک خاموش است</string>
     <string name="permission_health_device_consent_off">سلامت دستگاه: رضایت این گوشی خاموش است</string>

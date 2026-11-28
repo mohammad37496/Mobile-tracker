@@ -1,5 +1,14 @@
 apply plugin: 'com.android.application'
-apply plugin: 'com.google.gms.google-services'
+
+// Firebase is an optional delivery enhancement. Local/CI builds and health
+// sync must remain testable without distributing a private project config.
+// When the owner supplies the ignored per-project file, the plugin generates
+// the Firebase resources; otherwise FCM registration safely remains inactive.
+if (file('google-services.json').isFile()) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
+    logger.lifecycle('Mobile Tracker: google-services.json not present; building without FCM project configuration.')
+}
 
 def configuredApiBaseUrl = providers.gradleProperty('mobileTrackerApiBaseUrl')
     .orElse(providers.environmentVariable('MOBILETRACKER_API_BASE_URL'))
@@ -27,6 +36,13 @@ android {
 
     buildFeatures {
         buildConfig true
+    }
+
+    lint {
+        // FCM's library manifest declares POST_NOTIFICATIONS for its generic
+        // display-notification path. This app sends/receives data-only sync
+        // commands and never requests the runtime permission or posts alerts.
+        disable 'NotificationPermission'
     }
 
     signingConfigs {

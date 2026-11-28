@@ -45,7 +45,7 @@ function ownerToken(secret, claims) {
   return header + '.' + payload + '.' + signature;
 }
 
-test('serves dashboard support modules required by the browser', async (t) => {
+test('serves every relative dashboard module imported by the browser entry point', async (t) => {
   const server = createApiServer({ repository: {}, storage: null, env: { NODE_ENV: 'test' } });
   server.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => {
@@ -54,7 +54,11 @@ test('serves dashboard support modules required by the browser', async (t) => {
   });
   t.after(() => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
 
-  for (const path of ['/src/device-health-grant.mjs', '/src/device-metadata-history.mjs', '/src/notification-history-state.mjs', '/src/dashboard-ui.mjs', '/src/dashboard-members.mjs']) {
+  const appSource = await readFile(new URL('../../web/app.js', import.meta.url), 'utf8');
+  const modulePaths = [...appSource.matchAll(/from\s+['"](\.\/src\/[^'"]+)['"]/g)]
+    .map((match) => `/${match[1].slice(2)}`);
+  assert.ok(modulePaths.length > 0, 'dashboard entry point should declare relative source modules');
+  for (const path of new Set(modulePaths)) {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`);
     assert.equal(response.status, 200, `${path} should be available to the browser`);
     assert.match(response.headers.get('content-type') || '', /javascript/);
@@ -595,6 +599,19 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   assert.equal(health.ownerGrantEnabled, true);
   assert.equal(health.acceptedConsentVersion, acceptedConsentVersion, 'device capability item exposes the version Android checks before transmit');
   assert.equal(initialCapabilityState.items.find((item) => item.capability === 'selected_notification_metadata').acceptedConsentVersion, 'notification-metadata-v2');
+
+  const missingPermissionState = await fetch(base + '/devices/me/capabilities/device_health/consent', {
+    method: 'PUT', headers: deviceHeaders,
+    body: JSON.stringify({ enabled: true, expectedVersion: health.version, consentVersion: acceptedConsentVersion, userActionAt: new Date().toISOString() }),
+  });
+  assert.equal(missingPermissionState.status, 422);
+  assert.equal((await missingPermissionState.json()).error, 'invalid_consent');
+  const extraConsentField = await fetch(base + '/devices/me/capabilities/device_health/consent', {
+    method: 'PUT', headers: deviceHeaders,
+    body: JSON.stringify({ enabled: true, expectedVersion: health.version, consentVersion: acceptedConsentVersion, osPermissionState: 'not_required', userActionAt: new Date().toISOString(), location: 'unexpected' }),
+  });
+  assert.equal(extraConsentField.status, 422);
+  assert.equal((await extraConsentField.json()).error, 'invalid_consent');
 
   const consent = await fetch(base + '/devices/me/capabilities/device_health/consent', {
     method: 'PUT', headers: deviceHeaders,

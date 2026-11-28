@@ -37,7 +37,7 @@ test('known device and account audit actions use explicit Persian labels while u
     'capability.device_health.revoked', 'capability.selected_notification_metadata.granted',
     'capability.selected_notification_metadata.revoked', 'notification_allowlist.updated',
     'notification_history.deleted', 'account.collection_paused', 'account.collection_resumed',
-    'device.sync_now.requested', 'device.sync_interval.updated',
+    'device.sync_now.requested', 'device.sync_interval.updated', 'device.asset_code.updated',
   ];
   for (const action of known) assert.notEqual(getSecurityEventDisplay({ action }).title, 'رویداد امنیتی', action);
   assert.equal(getSecurityEventDisplay({ action:'untrusted.action' }).title, 'رویداد امنیتی');

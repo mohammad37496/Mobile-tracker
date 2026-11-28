@@ -2,7 +2,7 @@
 
 Node.js 24 ESM API. The same process serves the built RTL dashboard and `/v1` API, so the browser uses same-origin sessions. PostgreSQL is the only production persistence backend. The only application schema is `devicecontrol`; SQL queries are schema-qualified.
 
-`GET /healthz` is an independent liveness probe. In the current source, `GET /readyz` checks database connectivity, required schema/migration/indexes through 0016 (including `account_member_credentials`), valid private owner/JWT configuration, disclosure versions, the production HTTPS origin and the configured active owner membership. It returns a generic 503 until all prerequisites are ready; it never exposes secret values or owner identifiers. The currently deployed Liara image predates the 0016 readiness check and must be replaced before relying on its 200 response.
+`GET /healthz` is an independent liveness probe. In the current source, `GET /readyz` checks database connectivity, all required schema relations/indexes and migration markers through 0018 (including `account_member_credentials`, device asset codes and notification approval-policy versioning), valid private owner/JWT configuration, complete organization disclosure, the production HTTPS origin and the configured active owner membership. It returns a generic 503 until all prerequisites are ready; it never exposes secret values or owner identifiers. The currently deployed Liara image predates the current 0018 readiness contract and must not be treated as ready until replaced and its schema prerequisites are verified.
 
 ## Local configuration
 

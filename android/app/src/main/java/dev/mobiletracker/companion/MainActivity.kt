@@ -369,7 +369,7 @@ class MainActivity : Activity() {
             !NotificationAccessState.isGranted(this) -> getString(R.string.permission_notification_not_granted)
             !preferences.getBoolean("notification_consent_accepted", false) || !preferences.getBoolean("notification_feature_enabled", false) -> getString(R.string.permission_notification_consent_off)
             selectedCount == 0 -> getString(R.string.permission_notification_no_apps)
-            else -> getString(R.string.permission_notification_apps_selected, selectedCount)
+            else -> resources.getQuantityString(R.plurals.permission_notification_apps_selected, selectedCount, selectedCount)
         }
         val healthState = when {
             !deviceProfileActive -> getString(R.string.permission_health_not_connected)
@@ -759,7 +759,7 @@ class MainActivity : Activity() {
                     enabled, root.optBoolean("accountPaused", true), state.optBoolean("ownerGrantEnabled", false),
                     consentVersion, "notification-metadata-v2",
                 )) { "notification_consent_gate_closed" }
-                val expectedVersion = DeviceConsentStateVersionPolicy.expectedVersion(state.optLong("stateVersion", -1L))
+                val expectedVersion = DeviceConsentStateVersionPolicy.expectedVersion(state.optLong("version", -1L))
                     ?: error("consent_state_version_unavailable")
                 client.reportCapabilities(credentials.accessToken, "selected_notification_metadata", enabled,
                     expectedVersion, consentVersion, permissionState, actionAt)
@@ -998,7 +998,7 @@ class MainActivity : Activity() {
                     responseState.opt("acceptedConsentVersion") as? String,
                 ) ?: error("consent_version_unavailable")
                 val state = findHealthState(stateResponse.body)
-                val expectedVersion = DeviceConsentStateVersionPolicy.expectedVersion(state.optLong("stateVersion", -1L))
+                val expectedVersion = DeviceConsentStateVersionPolicy.expectedVersion(state.optLong("version", -1L))
                     ?: error("consent_state_version_unavailable")
                 client.reportCapabilities(
                     credentials.accessToken, "device_health", enabled,

@@ -31,7 +31,10 @@
     <string name="permission_notification_not_granted">Android notification access: not granted</string>
     <string name="permission_notification_consent_off">Notification consent: off</string>
     <string name="permission_notification_no_apps">No notification apps selected on this phone</string>
-    <string name="permission_notification_apps_selected">Notification access granted; %1$d apps selected on this phone</string>
+    <plurals name="permission_notification_apps_selected">
+        <item quantity="one">Notification access granted; %1$d app selected on this phone</item>
+        <item quantity="other">Notification access granted; %1$d apps selected on this phone</item>
+    </plurals>
     <string name="permission_health_not_connected">Device health: device is not connected</string>
     <string name="permission_health_owner_grant_off">Device health: account owner grant is off</string>
     <string name="permission_health_device_consent_off">Device health: this phone consent is off</string>

@@ -27,6 +27,7 @@ const SAFE_EVENT_TYPES = Object.freeze({
   'account.collection_resumed': 'ازسرگیری جمع‌آوری اطلاعات حساب',
   'device.sync_now.requested': 'درخواست همگام‌سازی فوری',
   'device.sync_interval.updated': 'تغییر فاصله همگام‌سازی',
+  'device.asset_code.updated': 'تغییر کد دارایی دستگاه',
 });
 
 export function getConnectivityPresentation(online) {
