@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mobile Tracker</string>
+    <string name="server_not_configured">The server is not configured. Set mobileTrackerApiBaseUrl to an HTTPS address ending in /v1 when building the app.</string>
+    <string name="device_profile_status">Device: %1$s | ID: %2$s | Status: %3$s</string>
+    <string name="device_capability_status">Owner grant: %1$s | Device consent: %2$s | Status: %3$s</string>
+    <string name="status_enabled">Enabled</string>
+    <string name="status_disabled">Disabled</string>
+    <string name="device_status">Model: %1$s\nCurrent battery: %2$s\nLast successful sync: %3$s</string>
+    <string name="notification_listener_label">Mobile Tracker selected notification metadata access</string>
+    <string name="privacy_notice_retry">Retry privacy notice check</string>
+    <string name="notification_selected_count">Selected apps: %1$d</string>
+    <string name="privacy_notice_acceptance">I have read this notice and agree to the collection described above.</string>
+    <string name="privacy_notice_title">Privacy notice and consent</string>
+    <string name="privacy_notice_body">MOBILE TRACKER — ORGANIZATIONAL DEVICE PRIVACY NOTICE\n\nThis company-managed device sends basic registration details when it is connected. Optional data categories are sent only after each feature is separately enabled:\n\n• Device registration: a random installation identifier, manufacturer, model, Android version and app version are sent when you connect this phone.\n• Device health: battery percentage and charging state are sent only after separate owner approval and your device-side consent.\n• Selected app notifications: package name and app label, notification category, posted time, a one-way hash of the notification key, and whether it was posted or removed. An app is included only when it is selected on this phone and allowlisted by the account owner. The visible app picker is limited by Android package-visibility rules. Notification titles, message text, sender names, images, attachments and notification extras are not collected.\n• Service operation: an encrypted Firebase Cloud Messaging registration token may be sent to the service so it can deliver a sync command. Firebase receives the push token and delivery metadata, not notification contents or device health data.\n\nPurpose and transfer: these data are used only for transparent management and health status of this enrolled organization-owned device, and for a sync command. Data is sent over HTTPS to the configured Mobile Tracker API and stored in the service PostgreSQL database. The account owner and authorized account roles can access only the records allowed by their role; notification history and notification allowlist management are owner-only. Authorized service operators may access service data for operation and security.\n\nRetention: device health snapshots and selected notification metadata are retained for up to 30 days. Encrypted push tokens are retained while this device remains linked and removed when it is unlinked. Security audit records follow the service operator policy; provider backups may persist until their separately configured expiry.\n\nControls: accepting this notice does not grant Android permissions or enable collection. Device health requires separate device consent and owner grant. Notification metadata additionally requires your separate in-app consent, explicit selection of apps on this phone, Android Notification Access in system settings, and the separate allowlist maintained by the account owner. You can disable either capability, pause collection locally, revoke Notification Access in Android settings, or unlink this device at any time. The server independently blocks ingestion after revocation or account-wide pause.\n\nNot collected in this release: location, installed-app inventory, files, contacts, SMS, call logs or recordings, private message content, notification titles or text, sender names, images, attachments, app usage history, microphone or camera data, or clipboard content. These excluded capabilities are not exposed in the app and their product API routes are disabled. Android and device-manufacturer restrictions may delay background sync.\n\nNotice version: %1$s\n\nIf you do not agree, choose Decline and the app will close.</string>
+    <string name="privacy_notice_update_required_title">Privacy notice update required</string>
+    <string name="privacy_notice_update_required_body">The server requires privacy notice version %1$s, but this app build contains %2$s. Update Mobile Tracker to review the current notice before continuing.</string>
+    <string name="privacy_notice_close_app">Close app</string>
+    <string name="privacy_notice_decline_exit">Decline and exit</string>
+    <string name="privacy_notice_accept_continue">Accept and continue</string>
+    <string name="privacy_notice_acceptance_save_error">The privacy acceptance could not be saved. Please try again.</string>
+    <string name="notification_picker_title">Choose notification apps</string>
+    <string name="notification_picker_message">Choose apps visible to Android. For an app hidden by package-visibility rules, use Add package name. Metadata is captured only when you select an app here and the account owner also allowlists it.</string>
+    <string name="notification_add_package">Add package name</string>
+    <string name="notification_save_selection">Save selection</string>
+    <string name="notification_add_package_title">Add app package name</string>
+    <string name="notification_add_package_message">Enter the package name shown in Android App Info. This does not inspect installed packages; the app must still exist and be allowlisted by the account owner.</string>
+    <string name="notification_add_package_action">Add and save</string>
+    <string name="notification_package_hint">com.example.messaging</string>
+    <string name="permission_center_title">Permission center</string>
+    <string name="permission_notification_not_granted">Android notification access: not granted</string>
+    <string name="permission_notification_consent_off">Notification consent: off</string>
+    <string name="permission_notification_no_apps">No notification apps selected on this phone</string>
+    <string name="permission_notification_apps_selected">Notification access granted; %1$d apps selected on this phone</string>
+    <string name="permission_health_not_connected">Device health: device is not connected</string>
+    <string name="permission_health_owner_grant_off">Device health: account owner grant is off</string>
+    <string name="permission_health_device_consent_off">Device health: this phone consent is off</string>
+    <string name="permission_health_paused">Device health: collection is paused</string>
+    <string name="permission_health_enabled">Device health: enabled; battery and charging state only</string>
+    <string name="permission_notice_current">Privacy notice: current version accepted on this phone and server</string>
+    <string name="permission_notice_required">Privacy notice: acceptance or server confirmation required</string>
+    <string name="permission_center_summary">%1$s\n\n%2$s\n\n%3$s\n\nActive collection is limited to device health (battery percentage and charging state) and selected notification metadata. Each requires separate device consent and an account-owner grant; notification metadata also requires Android Notification Access and explicit app selection. Accepting the privacy notice does not enable collection. Location, installed-app inventory and file transfer are not part of this release; their Android permissions are not requested and their API routes are disabled. Contacts, SMS, call logs, recordings and private message content are not collected.</string>
+    <string name="permission_select_notification_apps">Select notification apps</string>
+    <string name="permission_android_notification_access">Android notification access</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_close">Close</string>
+</resources>

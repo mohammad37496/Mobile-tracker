@@ -1,0 +1,83 @@
+apply plugin: 'com.android.application'
+apply plugin: 'com.google.gms.google-services'
+
+def configuredApiBaseUrl = providers.gradleProperty('mobileTrackerApiBaseUrl').orElse('').get()
+def escapedApiBaseUrl = configuredApiBaseUrl.replace('\\', '\\\\').replace('"', '\\"')
+def releaseStoreFile = providers.gradleProperty('mobileTrackerReleaseStoreFile')
+    .orElse(providers.environmentVariable('MOBILETRACKER_RELEASE_STORE_FILE')).orNull
+def releaseStorePassword = providers.environmentVariable('MOBILETRACKER_RELEASE_STORE_PASSWORD').orNull
+def releaseKeyAlias = providers.environmentVariable('MOBILETRACKER_RELEASE_KEY_ALIAS').orNull
+def releaseKeyPassword = providers.environmentVariable('MOBILETRACKER_RELEASE_KEY_PASSWORD').orNull
+
+android {
+    namespace 'dev.mobiletracker.companion'
+    compileSdk 37
+
+    defaultConfig {
+        applicationId 'dev.mobiletracker.companion'
+        minSdk 26
+        targetSdk 37
+        versionCode 1
+        versionName '0.1.0'
+        buildConfigField 'String', 'API_BASE_URL', '"' + escapedApiBaseUrl + '"'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            // Deliberately points at a nonexistent sentinel unless a private key path is supplied.
+            // Passwords are sourced only from the process environment and are never logged.
+            storeFile rootProject.file(releaseStoreFile ?: '.mobiletracker-release-signing-required.jks')
+            storePassword releaseStorePassword ?: ''
+            keyAlias releaseKeyAlias ?: ''
+            keyPassword releaseKeyPassword ?: ''
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.register('validateMobileTrackerReleaseConfiguration') {
+    doLast {
+        def missing = []
+        if (!releaseStoreFile || !rootProject.file(releaseStoreFile).isFile()) missing << 'MOBILETRACKER_RELEASE_STORE_FILE'
+        if (!releaseStorePassword) missing << 'MOBILETRACKER_RELEASE_STORE_PASSWORD'
+        if (!releaseKeyAlias) missing << 'MOBILETRACKER_RELEASE_KEY_ALIAS'
+        if (!releaseKeyPassword) missing << 'MOBILETRACKER_RELEASE_KEY_PASSWORD'
+
+        def validApi = false
+        try {
+            def uri = new URI(configuredApiBaseUrl.trim().replaceAll('/+$', ''))
+            validApi = uri.scheme?.equalsIgnoreCase('https') && uri.host && !uri.userInfo && !uri.query && !uri.fragment && uri.path.endsWith('/v1')
+        } catch (Exception ignored) {
+            validApi = false
+        }
+        if (!validApi) missing << 'mobileTrackerApiBaseUrl (HTTPS /v1 URL)'
+        if (!missing.isEmpty()) {
+            throw new GradleException('Release build blocked; configure the required signing and API settings: ' + missing.join(', '))
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'preReleaseBuild') task.dependsOn(tasks.named('validateMobileTrackerReleaseConfiguration'))
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    implementation platform('com.google.firebase:firebase-bom:35.2.0')
+    implementation 'com.google.firebase:firebase-messaging'
+}

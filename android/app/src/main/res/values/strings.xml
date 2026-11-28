@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="fa">
+    <string name="app_name">Mobile Tracker</string>
+    <string name="server_not_configured">سرور تنظیم نشده است. برای ساخت برنامه، mobileTrackerApiBaseUrl را با نشانی HTTPS شامل /v1 تنظیم کنید.</string>
+    <string name="device_profile_status">دستگاه: %1$s | شناسه: %2$s | وضعیت: %3$s</string>
+    <string name="device_capability_status">مجوز مالک: %1$s | رضایت دستگاه: %2$s | وضعیت: %3$s</string>
+    <string name="status_enabled">فعال</string>
+    <string name="status_disabled">غیرفعال</string>
+    <string name="device_status">مدل: %1$s\nباتری فعلی: %2$s\nآخرین همگام‌سازی موفق: %3$s</string>
+    <string name="notification_listener_label">دسترسی فراداده اعلان‌های انتخابی Mobile Tracker</string>
+    <string name="privacy_notice_retry">تلاش دوباره برای بررسی اطلاعیه حریم خصوصی</string>
+    <string name="notification_selected_count">برنامه‌های انتخاب‌شده: %1$d</string>
+    <string name="privacy_notice_acceptance">این اطلاعیه را خوانده‌ام و با موارد جمع‌آوری داده که در بالا توضیح داده شده موافقم.</string>
+    <string name="privacy_notice_title">اطلاعیه حریم خصوصی و رضایت آگاهانه</string>
+    <string name="privacy_notice_body">اطلاعیه حریم خصوصی دستگاه سازمانی — Mobile Tracker\n\nاین دستگاه که توسط سازمان مدیریت می‌شود، هنگام اتصال اطلاعات پایه ثبت دستگاه را ارسال می‌کند. داده‌های اختیاری فقط پس از فعال‌سازی جداگانه هر قابلیت ارسال می‌شوند:\n\n• ثبت دستگاه: شناسه تصادفی نصب، سازنده، مدل، نسخه Android و نسخه برنامه هنگام اتصال این گوشی ارسال می‌شوند.\n• سلامت دستگاه: درصد باتری و وضعیت شارژ فقط پس از تأیید جداگانه مالک و رضایت خود دستگاه ارسال می‌شوند.\n• اعلان‌های برنامه‌های انتخابی: نام بسته و برچسب برنامه، دسته‌بندی اعلان، زمان انتشار، هش یک‌طرفه کلید اعلان و وضعیت ثبت یا حذف. یک برنامه فقط وقتی شامل می‌شود که روی این گوشی انتخاب و توسط مالک حساب مجاز شده باشد. فهرست برنامه‌های قابل مشاهده تابع محدودیت‌های نمایش بسته در Android است. عنوان اعلان، متن پیام، نام فرستنده، تصویر، پیوست و داده‌های اضافی اعلان جمع‌آوری نمی‌شوند.\n• عملیات سرویس: ممکن است توکن ثبت‌نام رمزنگاری‌شده Firebase Cloud Messaging برای ارسال فرمان همگام‌سازی به سرویس ارسال شود. Firebase توکن اعلان و فراداده تحویل را دریافت می‌کند، نه محتوای اعلان یا داده سلامت دستگاه را.\n\nهدف و انتقال: این داده‌ها فقط برای مدیریت شفاف و نمایش وضعیت سلامت همین دستگاه متعلق به سازمان که به سامانه متصل شده و برای ارسال فرمان همگام‌سازی استفاده می‌شوند. داده‌ها از طریق HTTPS به API پیکربندی‌شده Mobile Tracker ارسال و در پایگاه داده PostgreSQL سرویس ذخیره می‌شوند. مالک حساب و نقش‌های مجاز فقط به رکوردهای متناسب با نقش خود دسترسی دارند؛ تاریخچه اعلان و مدیریت فهرست برنامه‌های مجاز فقط در اختیار مالک است. اپراتورهای مجاز سرویس ممکن است برای عملیات و امنیت به داده‌های سرویس دسترسی داشته باشند.\n\nمدت نگهداری: snapshotهای سلامت دستگاه و فراداده اعلان‌های انتخابی حداکثر ۳۰ روز نگهداری می‌شوند. توکن‌های اعلان رمزنگاری‌شده تا زمان اتصال دستگاه نگهداری و هنگام لغو اتصال حذف می‌شوند. رویدادهای ثبت امنیتی طبق سیاست اپراتور سرویس نگهداری می‌شوند؛ نسخه‌های پشتیبان ارائه‌دهنده ممکن است تا زمان انقضای جداگانه خود باقی بمانند.\n\nکنترل‌ها: پذیرش این اطلاعیه به‌تنهایی مجوز Android نمی‌دهد و جمع‌آوری را فعال نمی‌کند. سلامت دستگاه به رضایت جداگانه دستگاه و مجوز مالک نیاز دارد. فراداده اعلان علاوه بر آن به رضایت جداگانه داخل برنامه، انتخاب صریح برنامه‌ها در این گوشی، فعال‌سازی Notification Access در تنظیمات Android و فهرست مجاز جداگانه مالک نیاز دارد. هر زمان می‌توانید هر قابلیت را غیرفعال کنید، جمع‌آوری را محلی متوقف کنید، Notification Access را در تنظیمات Android لغو کنید یا اتصال دستگاه را لغو کنید. سرور پس از لغو رضایت یا توقف سراسری حساب، دریافت داده را مسدود می‌کند.\n\nدر این نسخه جمع‌آوری نمی‌شوند: مکان، فهرست برنامه‌های نصب‌شده، فایل‌ها، مخاطبین، پیامک، گزارش یا ضبط تماس، محتوای پیام خصوصی، عنوان یا متن اعلان، نام فرستنده، تصویر، پیوست، تاریخچه استفاده از برنامه، داده میکروفون یا دوربین، یا محتوای clipboard. این قابلیت‌های خارج از دامنه در برنامه ارائه نشده‌اند و مسیرهای API محصول برای آن‌ها غیرفعال‌اند. محدودیت‌های Android و سازنده دستگاه ممکن است همگام‌سازی پس‌زمینه را به تأخیر بیندازند.\n\nنسخه اطلاعیه: %1$s\n\nاگر موافق نیستید، «رد و خروج» را انتخاب کنید تا برنامه بسته شود.</string>
+    <string name="privacy_notice_update_required_title">به‌روزرسانی اطلاعیه حریم خصوصی لازم است</string>
+    <string name="privacy_notice_update_required_body">سرور نسخه %1$s اطلاعیه حریم خصوصی را لازم می‌داند، اما نسخه موجود در این برنامه %2$s است. برای مطالعه اطلاعیه جاری، Mobile Tracker را به‌روزرسانی کنید.</string>
+    <string name="privacy_notice_close_app">بستن برنامه</string>
+    <string name="privacy_notice_decline_exit">رد و خروج</string>
+    <string name="privacy_notice_accept_continue">پذیرش و ادامه</string>
+    <string name="privacy_notice_acceptance_save_error">ثبت پذیرش اطلاعیه حریم خصوصی ممکن نشد. دوباره تلاش کنید.</string>
+    <string name="notification_picker_title">انتخاب برنامه‌های اعلان</string>
+    <string name="notification_picker_message">برنامه‌های قابل مشاهده برای Android را انتخاب کنید. اگر برنامه‌ای به‌دلیل محدودیت نمایش بسته‌ها دیده نمی‌شود، نام بسته را دستی اضافه کنید. فراداده فقط زمانی ثبت می‌شود که برنامه را در این گوشی انتخاب کرده باشید و مالک حساب نیز آن را در فهرست مجاز قرار داده باشد.</string>
+    <string name="notification_add_package">افزودن نام بسته</string>
+    <string name="notification_save_selection">ذخیره انتخاب</string>
+    <string name="notification_add_package_title">افزودن نام بسته برنامه</string>
+    <string name="notification_add_package_message">نام بسته نمایش‌داده‌شده در اطلاعات برنامه Android را وارد کنید. این کار فهرست برنامه‌های نصب‌شده را بررسی نمی‌کند؛ برنامه باید همچنان وجود داشته باشد و مالک حساب نیز آن را مجاز کرده باشد.</string>
+    <string name="notification_add_package_action">افزودن و ذخیره</string>
+    <string name="notification_package_hint">com.example.messaging</string>
+    <string name="permission_center_title">مرکز مدیریت مجوزها</string>
+    <string name="permission_notification_not_granted">دسترسی اعلان Android: فعال نشده</string>
+    <string name="permission_notification_consent_off">رضایت اعلان: خاموش</string>
+    <string name="permission_notification_no_apps">هیچ برنامه‌ای در این گوشی انتخاب نشده است</string>
+    <string name="permission_notification_apps_selected">دسترسی اعلان فعال است؛ %1$d برنامه در این گوشی انتخاب شده‌اند</string>
+    <string name="permission_health_not_connected">سلامت دستگاه: دستگاه متصل نیست</string>
+    <string name="permission_health_owner_grant_off">سلامت دستگاه: مجوز مالک خاموش است</string>
+    <string name="permission_health_device_consent_off">سلامت دستگاه: رضایت این گوشی خاموش است</string>
+    <string name="permission_health_paused">سلامت دستگاه: جمع‌آوری متوقف است</string>
+    <string name="permission_health_enabled">سلامت دستگاه: فعال؛ فقط درصد باتری و وضعیت شارژ</string>
+    <string name="permission_notice_current">اطلاعیه حریم خصوصی: نسخه جاری در این گوشی و سرور پذیرفته شده است</string>
+    <string name="permission_notice_required">اطلاعیه حریم خصوصی: پذیرش یا تأیید سرور لازم است</string>
+    <string name="permission_center_summary">%1$s\n\n%2$s\n\n%3$s\n\nجمع‌آوری فعال فقط به سلامت دستگاه (درصد باتری و وضعیت شارژ) و فراداده اعلان‌های انتخابی محدود است. هر قابلیت به رضایت جداگانه دستگاه و مجوز مالک نیاز دارد؛ فراداده اعلان علاوه بر آن به Notification Access در Android و انتخاب صریح برنامه نیاز دارد. پذیرش اطلاعیه حریم خصوصی به‌تنهایی جمع‌آوری را فعال نمی‌کند. مکان، فهرست برنامه‌های نصب‌شده و انتقال فایل در این نسخه وجود ندارند؛ مجوز Android آن‌ها درخواست نمی‌شود و مسیرهای API آن‌ها غیرفعال‌اند. مخاطبین، پیامک، گزارش تماس، ضبط و محتوای خصوصی پیام جمع‌آوری نمی‌شوند.</string>
+    <string name="permission_select_notification_apps">انتخاب برنامه‌های اعلان</string>
+    <string name="permission_android_notification_access">دسترسی اعلان Android</string>
+    <string name="common_cancel">انصراف</string>
+    <string name="common_close">بستن</string>
+</resources>

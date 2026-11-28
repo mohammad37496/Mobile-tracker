@@ -1,0 +1,11 @@
+# Mobile Tracker public page and private dashboard
+
+`landing.html` and `landing.css` provide the public Persian RTL product page at `/`. The private responsive dashboard in `index.html` is served at `/dashboard` by the same-origin Node API. It contains no database driver, `DATABASE_URL`, bearer token or persistent browser credential store. Owner/admin/reader members sign in with their account-scoped username/password; the API issues a short-lived HttpOnly session cookie and a readable CSRF cookie, and state-changing requests send the matching CSRF header. Owner-only actions remain hidden and are independently enforced by the API.
+
+The dashboard displays enrolled devices, manufacturer/model/Android metadata, battery percentage and charging state, last-seen/online status, 30-day history, metadata changes and derived low-battery/offline alerts. Owner can grant/revoke `device_health`, manage the owner allowlist for selected notification metadata, inspect notification metadata history, manage account members and unlink devices. Notification history and allowlist management are owner-only; admin/reader roles retain read-only device, battery and security-event access. Revoking the owner grant also disables the device consent receipt. No demo devices or local operational fallback are present.
+
+The dashboard does not expose location, installed-app inventory, file upload/download, SMS/calls or personal-content features. Selected notification metadata is optional, disabled by default and restricted to package/app label, category, timestamp, opaque-key hash and active/removed state; title, body, sender and notification content are never shown. The backend retains legacy modules for out-of-scope data classes, but their product routes are not registered and must not be granted or configured.
+
+Online means the last heartbeat was received within 45 minutes, not a guaranteed real-time connection. Alerts are currently calculated from the latest device state and refreshed periodically; they are not persisted alert records or push notifications.
+
+Verify a clean install with `npm.cmd ci`, run `npm.cmd test`, then build with `npm.cmd run build`; output is `web/dist` and is ignored by Git. The API container serves both pages from the same origin. Do not use a Python static preview for authenticated production operations.

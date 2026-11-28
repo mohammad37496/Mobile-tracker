@@ -1,0 +1,1292 @@
+openapi: 3.1.0
+info:
+  title: Mobile Tracker API
+  version: 0.1.0
+  description: >-
+    Private owner-scoped Android battery and device status API. Relative paths
+    are a contract only; no production host or destination endpoint is configured.
+    Exposed data capabilities are device_health and selected_notification_metadata.
+    Location, installed-app inventory and file collection are not part of this API.
+servers:
+  - url: /v1
+    description: Same-origin API served by the Mobile Tracker application process
+tags:
+  - name: Operations
+  - name: Authentication
+  - name: Enrollment
+  - name: Device
+  - name: Capabilities
+  - name: Owner
+  - name: Members
+security:
+  - accessToken: []
+  - sessionCookie: []
+paths:
+  /privacy-notice:
+    get:
+      tags: [Authentication]
+      summary: Read the current privacy notice version before device sign-in
+      description: Public, non-sensitive version discovery so the Android app can verify the required notice before showing login or collecting credentials. The disclosure text is bundled in the Android build; a version mismatch blocks sign-in until the app is updated.
+      security: []
+      responses:
+        '200':
+          description: Current configured notice version
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  requiredVersion: { type: string, minLength: 1, maxLength: 32 }
+                required: [requiredVersion]
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Authenticate the configured owner or a provisioned account admin/reader
+      description: The configured owner credentials retain precedence. Otherwise authenticates an active admin/reader membership credential scoped to OWNER_ACCOUNT_ID. Member passwords are stored only as scrypt hashes. Returns the actual membership role in the JWT and response; production requests must use the exact configured dashboard origin.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                username: { type: string, minLength: 1, maxLength: 80, description: Configured owner username or a member username (3-32 letters, digits, dots, underscores or hyphens). }
+                password: { type: string, minLength: 12, maxLength: 1024, writeOnly: true }
+              required: [username, password]
+      responses:
+        '200':
+          description: Browser session created for the configured owner or an active account member
+          headers:
+            Set-Cookie: { description: HttpOnly dc_session and readable dc_csrf cookies; Secure in production; SameSite=Strict; Path=/, schema: { type: string } }
+          content:
+            application/json:
+              schema: { type: object, properties: { authenticated: { type: boolean, const: true }, role: { type: string, enum: [owner, admin, reader] }, csrfToken: { type: string } }, required: [authenticated, role, csrfToken] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Request origin rejected }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /auth/session:
+    get:
+      tags: [Authentication]
+      summary: Validate the current browser owner session
+      responses:
+        '200': { description: Active owner session, content: { application/json: { schema: { type: object, properties: { authenticated: { type: boolean, const: true }, role: { type: string, enum: [owner, admin, reader] } }, required: [authenticated, role] } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Clear the current browser session
+      description: Cookie-authenticated request requires the matching CSRF cookie/header and configured origin policy.
+      security: [{ sessionCookie: [], csrfToken: [] }]
+      responses:
+        '204': { description: Session and CSRF cookies cleared }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/device/login:
+    post:
+      tags: [Authentication]
+      summary: Authenticate and enroll an Android device with the private owner credentials
+      description: Verifies the same configured owner username/password and requires acceptance of the currently configured DEVICE_PRIVACY_NOTICE_VERSION before enrollment. The privacy notice receipt is persisted and audited in the same transaction as device enrollment or re-enrollment; device capabilities remain disabled until separately granted and consented.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                username: { type: string, minLength: 1, maxLength: 80 }
+                password: { type: string, minLength: 12, maxLength: 1024, writeOnly: true }
+                installationId: { type: string, format: uuid }
+                label: { type: string, minLength: 1, maxLength: 80 }
+                deviceInfo: { $ref: '#/components/schemas/DeviceInfo' }
+                privacyNoticeVersion: { type: string, minLength: 1, maxLength: 32 }
+                privacyNoticeAcceptedAt: { type: string, format: date-time, description: Canonical ISO 8601 client timestamp when the user accepted the displayed notice; the server records its own receipt time }
+              required: [username, password, installationId, deviceInfo, privacyNoticeVersion, privacyNoticeAcceptedAt]
+      responses:
+        '201':
+          description: Device enrolled and opaque credentials issued once
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceTokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /healthz:
+    get:
+      tags: [Operations]
+      summary: Process liveness probe
+      operationId: healthz
+      servers:
+        - url: /
+      security: []
+      responses:
+        '200':
+          description: The HTTP process is alive; database readiness is not implied
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { type: string, const: ok } }
+                required: [status]
+  /readyz:
+    get:
+      tags: [Operations]
+      summary: Database, schema and private owner authentication readiness probe
+      operationId: readyz
+      servers:
+        - url: /
+      security: []
+      responses:
+        '200':
+          description: PostgreSQL schema/migrations and the configured private owner authentication, production HTTPS origin and active owner membership are ready
+          content:
+            application/json:
+              schema:
+                type: object
+                properties: { status: { type: string, const: ready } }
+                required: [status]
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /auth/device/refresh:
+    post:
+      tags: [Enrollment]
+      summary: Rotate a device refresh credential
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                refreshToken: { type: string, minLength: 32, maxLength: 512 }
+                requestId: { type: string, format: uuid, description: Unique audit correlation identifier for this refresh attempt; it is not an idempotency key. Never replay a consumed refresh token after an ambiguous failure. }
+              required: [refreshToken, requestId]
+      responses:
+        '200':
+          description: New access and refresh credentials; old refresh credential is invalidated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceTokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: Refresh replay detected; device credential family revoked }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /devices/me:
+    get:
+      tags: [Device]
+      summary: Read this authenticated device's profile
+      security: [{ deviceAccessToken: [] }]
+      responses:
+        '200':
+          description: Device profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '404': { description: The authenticated device no longer exists }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [Device]
+      summary: Revoke and unlink this device
+      security: [{ deviceAccessToken: [] }]
+      responses:
+        '204': { description: Credentials revoked and device unlinked }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /devices/me/heartbeat:
+    post:
+      tags: [Device]
+      summary: Submit a minimal connectivity and health heartbeat
+      security: [{ deviceAccessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Heartbeat' }
+      responses:
+        '202': { description: Accepted }
+        '403': { description: Account collection is paused, the current privacy notice has not been accepted, or device health is disabled }
+        '409': { description: Heartbeat sequence is stale }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /devices/me/privacy-notice:
+    get:
+      tags: [Device]
+      summary: Read the required privacy notice version and this device's acceptance receipt
+      description: Returns the configured DEVICE_PRIVACY_NOTICE_VERSION (default privacy-notice-v2) and the receipt for the authenticated active device. Ingestion remains blocked until acceptedVersion matches requiredVersion.
+      security: [{ deviceAccessToken: [] }]
+      responses:
+        '200':
+          description: Required notice and current device receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevicePrivacyNotice' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Authenticated device is not active in this account }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [Device]
+      summary: Record acceptance of the currently configured privacy notice
+      description: Requires the exact current version and a canonical ISO 8601 client acceptedAt timestamp. The server stores its own receipt time. Repeating the current version is idempotent and preserves the original server receipt time. A new configured version replaces the prior receipt and is audited.
+      security: [{ deviceAccessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                version: { type: string, minLength: 1, maxLength: 32 }
+                acceptedAt: { type: string, format: date-time, description: Canonical ISO 8601 client timestamp when the user accepted the displayed notice }
+              required: [version, acceptedAt]
+      responses:
+        '200':
+          description: Receipt recorded or already current
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevicePrivacyNoticeReceipt' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Authenticated device is not active in this account }
+        '409': { description: Submitted version does not match the currently required notice version }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /devices/me/notification-apps:
+    get:
+      tags: [Device, Capabilities]
+      summary: Read the owner-selected notification source app allowlist
+      description: Returns only package identifiers and allowlist state. Notification ingestion still requires the owner grant, device consent, Android notification access and current privacy notice receipt.
+      security: [{ deviceAccessToken: [] }]
+      responses:
+        '200':
+          description: Current notification source app allowlist
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationAppAllowlist' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /devices/me/notification-metadata:
+    post:
+      tags: [Device, Capabilities]
+      summary: Submit metadata for notifications from owner-selected apps
+      description: Accepts app identity, category, timestamps and opaque notification-key hashes only. Notification title, body, people and raw content are rejected. The current privacy notice receipt is checked again inside the PostgreSQL transaction before any event is stored.
+      security: [{ deviceAccessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { $ref: '#/components/schemas/NotificationMetadataEvent' }
+              required: [events]
+      responses:
+        '202': { description: Notification metadata accepted or deduplicated }
+        '403': { description: Current privacy notice, owner grant, device consent, Android notification access or active account collection is required }
+        '409': { description: Notification sequence is stale }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /devices/me/push-token:
+    post:
+      tags: [Device]
+      summary: Register the authenticated Android installation's Firebase Messaging token
+      description: The token is AES-256-GCM encrypted before PostgreSQL storage. It is never exposed in owner responses and is removed when the device is unlinked.
+      security: [{ deviceAccessToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                token: { type: string, minLength: 20, maxLength: 4096 }
+              required: [token]
+      responses:
+        '204': { description: Push token encrypted and registered }
+        '403': { description: Current privacy notice acceptance is required before registering a push token }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { description: Device is not active }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { description: Push-token encryption is not configured }
+    delete:
+      tags: [Device]
+      summary: Remove the current device's Firebase Messaging token
+      security: [{ deviceAccessToken: [] }]
+      responses:
+        '204': { description: Push token removed }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /devices/me/capabilities:
+    get:
+      tags: [Capabilities]
+      summary: List owner grants, device consent receipts and reported OS permission states
+      security: [{ deviceAccessToken: [] }]
+      responses:
+        '200':
+          description: Capability state
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  accountPaused: { type: boolean, description: Account-wide collection pause; clients must not collect or transmit while true }
+                  acceptedConsentVersion: { type: string, minLength: 1, maxLength: 32, description: Current server-side device-consent disclosure version to submit when the device owner explicitly opts in }
+                  syncIntervalMinutes: { type: integer, enum: [15, 30, 60], description: Owner-selected background heartbeat interval; Android may defer execution under Doze and OEM battery policy }
+                  syncRequestedAt: { type: [string, 'null'], format: date-time, description: Latest owner manual-sync request; device clients compare it with their last successful sync and schedule an immediate local job when they next run }
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CapabilityState' }
+                required: [accountPaused, acceptedConsentVersion, syncIntervalMinutes, syncRequestedAt, items]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /devices/me/capabilities/{capability}/consent:
+    put:
+      tags: [Capabilities]
+      summary: Record a device-side consent action after explicit user confirmation
+      description: This records the client's consent receipt. It does not create the separate owner-side server grant and does not prove Android OS permission state. Enabling requires a current device privacy notice receipt and is rejected while account-wide collection is paused; disabling remains allowed without a current notice receipt.
+      security: [{ deviceAccessToken: [] }]
+      parameters:
+        - in: path
+          name: capability
+          required: true
+          schema: { $ref: '#/components/schemas/Capability' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+                expectedVersion: { type: integer, minimum: 0 }
+                consentVersion: { type: string, maxLength: 32 }
+                osPermissionState: { type: string, enum: [granted, denied, not_required, unknown] }
+                userActionAt: { type: string, format: date-time }
+              required: [enabled, expectedVersion, consentVersion, osPermissionState, userActionAt]
+      responses:
+        '200': { description: Device-side consent receipt recorded; disabling is always allowed }
+        '403': { description: Current privacy notice receipt, owner-side server grant or active account collection is required to enable; disabling consent remains allowed }
+        '409': { description: Capability state version is stale }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { description: Capability is unavailable or consent version is not accepted }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices:
+    get:
+      tags: [Owner]
+      summary: List devices belonging to the authenticated owner account
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 512 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+      responses:
+        '200':
+          description: Owner-scoped device list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Device' }
+                  nextCursor: { type: [string, 'null'], maxLength: 512 }
+                required: [items, nextCursor]
+        '400': { description: Pagination cursor is invalid }
+        '403': { description: Owner, admin or reader role required }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/battery-history:
+    get:
+      tags: [Owner, Telemetry]
+      summary: Read the recent battery history for one owned device
+      description: Returns at most 3,000 observations from the last 30 days, newest server-received first. The device must belong to the authenticated account; owner, admin and reader roles may read this health history.
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 3000, default: 24 }
+      responses:
+        '200':
+          description: Recent battery observations, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      properties:
+                        sequence: { type: integer, minimum: 1 }
+                        observedAt: { type: string, format: date-time }
+                        receivedAt: { type: string, format: date-time }
+                        batteryPercent: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+                        charging: { type: [boolean, 'null'] }
+                        manufacturer: { type: [string, 'null'], maxLength: 80 }
+                        model: { type: [string, 'null'], maxLength: 120 }
+                        androidVersion: { type: [string, 'null'], maxLength: 40 }
+                        androidSdk: { type: [integer, 'null'], minimum: 26, maximum: 100 }
+                        appVersion: { type: [string, 'null'], maxLength: 40 }
+                      required: [sequence, observedAt, receivedAt, batteryPercent, charging, manufacturer, model, androidVersion, androidSdk, appVersion]
+                required: [items]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner, admin or reader role required }
+        '404': { description: Device not found in this account }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/security-events:
+    get:
+      tags: [Owner, Security]
+      summary: Read account-scoped security audit events
+      description: Returns only safe audit metadata for the authenticated account, bounded to the last 90 days. Owner, admin and reader roles have read-only access. Optional filters can narrow the result to one device, action or time range; cursor pagination is stable by server timestamp and event ID.
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: query
+          name: deviceId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: from
+          schema: { type: string, format: date-time }
+        - in: query
+          name: to
+          schema: { type: string, format: date-time }
+        - in: query
+          name: action
+          schema: { type: string, maxLength: 100, pattern: '^[a-zA-Z0-9._-]+$' }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Safe, account-scoped audit events and next cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/SecurityAuditEvent' }
+                  nextCursor: { type: [string, 'null'], maxLength: 512 }
+                required: [items, nextCursor]
+        '400': { description: Invalid pagination cursor }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner, admin or reader role required }
+        '422': { description: Invalid security-event filter }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/notification-apps:
+    get:
+      tags: [Owner, Capabilities]
+      summary: Read the selected notification-app allowlist for one owned device
+      description: Owner-only. Returns package identifiers and aggregate counts/timestamps only; it never returns notification title, body, sender or raw content.
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Current owner-selected package allowlist and bounded aggregate metadata
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationAppAllowlist' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '404': { description: Device not found in this account }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    put:
+      tags: [Owner, Capabilities]
+      summary: Replace the selected notification-app allowlist for one owned device
+      description: Owner-only, versioned and account-scoped. At most 20 package identifiers are accepted. An empty list immediately disables notification metadata collection. The current notification disclosure version is required.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                packages:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, pattern: '^(?:[A-Za-z_][A-Za-z0-9_]*\.)+[A-Za-z_][A-Za-z0-9_]*$' }
+                expectedVersion: { type: integer, minimum: 0 }
+                grantVersion: { type: string, const: notification-metadata-v1 }
+              required: [packages, expectedVersion, grantVersion]
+      responses:
+        '200':
+          description: Updated public allowlist projection; no database column names or actor identifiers are returned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationAppAllowlist' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '404': { description: Device not found in this account }
+        '409': { description: Allowlist version is stale }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/notification-metadata:
+    get:
+      tags: [Owner, Capabilities]
+      summary: Read bounded notification metadata history for one owned device
+      description: Owner-only, account-scoped and limited to the last 30 days. Reads fail closed unless the device is active, the account is active and not paused, the current owner grant and device consent are enabled, Android notification access is granted, a non-empty app allowlist exists, and the current device privacy notice is accepted. Results contain app identity, category and timestamps only; notification title, body, sender, people and raw content are never stored or returned.
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 512 }
+        - in: query
+          name: package
+          schema: { type: string, maxLength: 255 }
+        - in: query
+          name: search
+          schema: { type: string, maxLength: 80 }
+        - in: query
+          name: from
+          schema: { type: string, format: date-time }
+        - in: query
+          name: to
+          schema: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Safe notification metadata records and opaque next-page cursor
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationMetadataPage' }
+        '400': { description: Pagination cursor is invalid }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required or selected notification metadata is not currently authorized by grant, consent, Android permission and privacy notice }
+        '404': { description: Device not found in this account }
+        '422': { description: Invalid notification date filter }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    delete:
+      tags: [Owner, Capabilities]
+      summary: Delete notification metadata history for one owned device
+      description: Owner-only, account-scoped and audited. Deletes only notification metadata records for the selected device; it does not change owner grant, device consent or the selected-app allowlist.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Notification metadata history deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationHistoryDeletion' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '404': { description: Device not found in this account }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/sync-settings:
+    put:
+      tags: [Owner]
+      summary: Set the background sync interval for one owned Android device
+      description: Only the account owner can select 15, 30 or 60 minutes. Android applies the interval on its next background run or app resume; exact execution times are not guaranteed by the OS.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                intervalMinutes: { type: integer, enum: [15, 30, 60] }
+              required: [intervalMinutes]
+      responses:
+        '200': { description: Device sync interval saved }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '404': { description: Device not found in this account }
+        '422': { description: Unsupported sync interval }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /owner/devices/{deviceId}/sync-now:
+    post:
+      tags: [Owner]
+      summary: Queue a manual sync request for one owned Android device
+      description: Stores a durable request marker and attempts a Firebase data-only sync command when a device token and Firebase credentials are configured. Push delivery is best-effort; the Android JobService re-checks account pause, owner grant and device consent before reading any health data. Without configured Firebase, the durable marker is handled on the next scheduled job or app resume.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '202': { description: Manual sync request queued; response includes pushStatus (sent, failed, invalid_token or not_configured) }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required; account pause or missing current device-health grant/consent blocks sync and push delivery }
+        '404': { description: Device not found in this account }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /owner/session:
+    get:
+      tags: [Owner]
+      summary: Read the authenticated account member's dashboard role
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      responses:
+        '200':
+          description: Minimal role projection used to hide owner-only dashboard actions
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  role: { type: string, enum: [owner, admin, reader] }
+                required: [role]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Active account membership is required }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /owner/members:
+    get:
+      tags: [Members]
+      summary: List provisioned admin and reader memberships
+      description: Owner-only and requires interactive authentication within the last five minutes. Results are restricted to the authenticated OWNER_ACCOUNT_ID and never include password hashes.
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      responses:
+        '200':
+          description: Account-scoped admin/reader members and credential provisioning state
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AccountMember' }
+                required: [items]
+        '401': { description: Authentication required or recent authentication is stale }
+        '403': { description: Owner role required }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [Members]
+      summary: Create or update an admin/reader membership credential
+      description: Owner-only, account-scoped and requires recent authentication. A new member requires a password; updates may omit it to preserve the existing scrypt hash. The configured owner username and owner membership cannot be provisioned or changed. Passwords are never returned or audited.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                userId: { type: string, minLength: 1, maxLength: 255, description: Existing account member ID for updates; omit to generate a new ID. }
+                username: { type: string, minLength: 3, maxLength: 32, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$' }
+                role: { type: string, enum: [admin, reader] }
+                password: { type: string, minLength: 12, maxLength: 1024, writeOnly: true, description: Required when creating a member or first credential; omitted on updates to retain the current password. }
+              required: [username, role]
+      responses:
+        '200':
+          description: Existing admin/reader membership updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountMemberWriteResult' }
+        '201':
+          description: New admin/reader membership created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountMemberWriteResult' }
+        '401': { description: Authentication required or recent authentication is stale }
+        '403': { description: Owner role required or owner membership is protected }
+        '409': { description: Username is already in use or reserved for the configured owner }
+        '422': { description: Invalid member details or a password is required }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /owner/members/{userId}:
+    delete:
+      tags: [Members]
+      summary: Revoke an admin/reader membership and its credentials
+      description: Owner-only, account-scoped and requires recent authentication. Deleting the existing account_members row cascades its credential and causes middleware membership checks to reject all previously issued JWT sessions. The owner membership cannot be removed.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 255 }
+      responses:
+        '204': { description: Membership revoked and existing sessions invalidated }
+        '401': { description: Authentication required or recent authentication is stale }
+        '403': { description: Owner role required or owner membership is protected }
+        '404': { description: Member not found in this account }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/settings:
+    get:
+      tags: [Owner]
+      summary: Read account-wide collection pause state
+      operationId: getOwnerSettings
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      responses:
+        '200':
+          description: Current account collection state and optimistic concurrency version
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  collectionPaused: { type: boolean }
+                  deletionRequested: { type: boolean }
+                  version: { type: integer, minimum: 0, maximum: 2147483647 }
+                  updatedAt: { type: string, format: date-time }
+                required: [collectionPaused, deletionRequested, version, updatedAt]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '404': { description: Account is unavailable }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/settings/global-pause:
+    put:
+      tags: [Owner]
+      summary: Atomically pause or resume account-wide collection
+      operationId: updateGlobalCollectionPause
+      description: Pausing is immediately available to an authenticated owner. Resuming requires recent authentication. Every state change is audited and uses an expected version; device ingestion and new consent activation are transactionally blocked while paused. Android checks the account pause before collection and re-fetches the exact capability before each data POST. Existing signed PUT URLs cannot be revoked, but their upload intents are invalidated across any pause/resume generation change.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                collectionPaused: { type: boolean }
+                expectedVersion: { type: integer, minimum: 0, maximum: 2147483647 }
+              required: [collectionPaused, expectedVersion]
+      responses:
+        '200':
+          description: Collection pause state updated or already at the requested state
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  collectionPaused: { type: boolean }
+                  deletionRequested: { type: boolean }
+                  version: { type: integer, minimum: 0, maximum: 2147483647 }
+                  updatedAt: { type: string, format: date-time }
+                required: [collectionPaused, deletionRequested, version, updatedAt]
+        '400': { description: Invalid pause state or version }
+        '401': { description: Authentication required; resuming requires recent authentication }
+        '403': { description: Owner role required }
+        '404': { description: Account is unavailable }
+        '409': { description: Stale version or account deletion already requested }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/revoke:
+    post:
+      tags: [Owner]
+      summary: Revoke a device owned by the authenticated account
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204': { description: Device revoked }
+        '404': { description: Device not found in this account }
+        '403': { description: Owner role required }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/capabilities:
+    get:
+      tags: [Owner, Capabilities]
+      summary: Read the owner grants and device consent state for an owned device
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Current owner grant and device consent states, including the accepted consent version for each capability so clients can identify stale receipts.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/OwnerCapabilityState' }
+                  acceptedGrantVersion: { type: string, minLength: 1, description: Current disclosure version required when the owner enables a capability grant. }
+                required: [items, acceptedGrantVersion]
+        '403': { description: Owner/admin/reader role required }
+        '404': { description: Device not found in this account }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/devices/{deviceId}/capabilities/{capability}:
+    put:
+      tags: [Owner, Capabilities]
+      summary: Create or revoke the account owner's server-side capability grant
+      description: Only the account owner may grant sensitive capabilities. This grant is separate from the device-side consent receipt and Android OS permission.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      parameters:
+        - in: path
+          name: deviceId
+          required: true
+          schema: { type: string, format: uuid }
+        - in: path
+          name: capability
+          required: true
+          schema: { $ref: '#/components/schemas/Capability' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+                expectedVersion: { type: integer, minimum: 0 }
+                grantVersion: { type: string, minLength: 1, maxLength: 32 }
+              required: [enabled, expectedVersion, grantVersion]
+      responses:
+        '200': { description: Owner-side grant updated; disabling takes effect immediately }
+        '404': { description: Device not found in this account }
+        '403': { description: Account member is not authorized to grant this capability }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409': { description: Owner grant version is stale }
+        '422': { $ref: '#/components/responses/InvalidRequest' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/data-requests:
+    post:
+      tags: [Owner]
+      summary: Request account deletion
+      description: Only the account owner may request account deletion. Server requires recent re-authentication using the authenticated session auth_time and the exact confirmation phrase. Cookie-authenticated mutations also require the x-csrf-token header to match the dc_csrf cookie.
+      security: [{ accessToken: [] }, { sessionCookie: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                type: { type: string, const: delete }
+                confirmation: { type: string, const: 'I request account deletion.' }
+              required: [type, confirmation]
+      responses:
+        '202': { description: Request accepted for asynchronous processing; status remains pending until the worker completes }
+        '200': { description: An equivalent request is already pending or processing }
+        '400': { description: Invalid confirmation phrase or request type }
+        '401': { description: Invalid session or recent interactive authentication is required }
+        '409': { description: Account deletion has already been requested }
+        '403': { description: Owner role required }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+    get:
+      tags: [Owner]
+      summary: List account deletion requests
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - in: query
+          name: cursor
+          schema: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Recent request states; pending and processing are not completion
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DataRequest' }
+                  nextCursor: { type: string, nullable: true }
+                required: [items, nextCursor]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '400': { description: Invalid pagination cursor }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+  /owner/data-requests/{requestId}:
+    get:
+      tags: [Owner]
+      summary: Read one account-scoped data request state
+      security: [{ accessToken: [] }, { sessionCookie: [] }]
+      parameters:
+        - in: path
+          name: requestId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Current asynchronous request state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataRequest' }
+        '404': { description: Request not found in this account }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { description: Owner role required }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        '500': { $ref: '#/components/responses/InternalServerError' }
+components:
+  securitySchemes:
+    accessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Short-lived owner JWT issued by the private password-login endpoint; the API rechecks active account membership.
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: dc_session
+      description: HttpOnly, Secure in production, SameSite=Strict owner session cookie issued directly by the Mobile Tracker API password-login endpoint.
+    csrfToken:
+      type: apiKey
+      in: header
+      name: x-csrf-token
+      description: Required on state-changing requests authenticated with dc_session; must match dc_csrf cookie.
+    deviceAccessToken:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Short-lived opaque device token; only its hash is stored and active credential generation is checked per request.
+  responses:
+    Unauthorized:
+      description: Missing, invalid, expired or revoked credential
+    InvalidRequest:
+      description: Invalid request shape or field value
+    PayloadTooLarge:
+      description: Request body exceeds the 1 MiB JSON API limit
+    InternalServerError:
+      description: Unexpected server-side failure; request correlation ID is returned for support
+    ServiceUnavailable:
+      description: Database or required service dependency is unavailable or not configured
+    RateLimited:
+      description: Rate limit exceeded
+      headers:
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+        X-RateLimit-Limit:
+          schema: { type: integer, minimum: 1 }
+        X-RateLimit-Remaining:
+          schema: { type: integer, minimum: 0 }
+  schemas:
+    DataRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string, const: delete }
+        status: { type: string, enum: [pending, processing, completed, failed] }
+        requestedAt: { type: string, format: date-time }
+        completedAt: { type: [string, 'null'], format: date-time }
+      required: [id, type, status, requestedAt, completedAt]
+    AccountMember:
+      type: object
+      additionalProperties: false
+      properties:
+        userId: { type: string, minLength: 1, maxLength: 255 }
+        role: { type: string, enum: [admin, reader] }
+        username: { type: [string, 'null'], minLength: 3, maxLength: 32 }
+        credentialConfigured: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: [string, 'null'], format: date-time }
+      required: [userId, role, username, credentialConfigured, createdAt, updatedAt]
+    AccountMemberWriteResult:
+      type: object
+      additionalProperties: false
+      properties:
+        userId: { type: string, minLength: 1, maxLength: 255 }
+        role: { type: string, enum: [admin, reader] }
+        username: { type: string, minLength: 3, maxLength: 32 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      required: [userId, role, username, createdAt, updatedAt]
+    Capability:
+      type: string
+      enum: [device_health, selected_notification_metadata]
+    DevicePrivacyNotice:
+      type: object
+      additionalProperties: false
+      properties:
+        requiredVersion: { type: string, minLength: 1, maxLength: 32 }
+        acceptedVersion: { type: [string, 'null'], maxLength: 32 }
+        acceptedAt: { type: [string, 'null'], format: date-time, description: Server-generated receipt timestamp; the client-supplied action timestamp is not trusted for persistence. }
+        current: { type: boolean }
+      required: [requiredVersion, acceptedVersion, acceptedAt, current]
+    DevicePrivacyNoticeReceipt:
+      type: object
+      additionalProperties: false
+      properties:
+        requiredVersion: { type: string, minLength: 1, maxLength: 32 }
+        status: { type: string, const: accepted }
+        version: { type: string, minLength: 1, maxLength: 32 }
+        acceptedAt: { type: string, format: date-time }
+        unchanged: { type: boolean }
+      required: [requiredVersion, status, version, acceptedAt, unchanged]
+    NotificationAppAllowlist:
+      type: object
+      additionalProperties: false
+      properties:
+        packages:
+          type: array
+          maxItems: 20
+          items: { type: string, pattern: '^(?:[A-Za-z_][A-Za-z0-9_]*\.)+[A-Za-z_][A-Za-z0-9_]*$' }
+        enabled: { type: boolean }
+        version: { type: integer, minimum: 0 }
+        grantVersion: { type: string }
+        updatedAt: { type: [string, 'null'], format: date-time }
+        lastNotificationAt: { type: [string, 'null'], format: date-time }
+        eventCount: { type: integer, minimum: 0 }
+      required: [packages, enabled, version, grantVersion]
+    NotificationMetadataEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId: { type: string, format: uuid }
+        sequence: { type: integer, minimum: 1 }
+        packageName: { type: string, minLength: 3, maxLength: 255 }
+        appLabel: { type: string, minLength: 1, maxLength: 80 }
+        category: { type: string, enum: [message, social, system, promotion, other, unknown] }
+        postedAt: { type: string, format: date-time }
+        notificationKeyHash: { type: string, pattern: '^[0-9a-fA-F]{64}$' }
+        status: { type: string, enum: [active, removed] }
+      required: [eventId, sequence, packageName, appLabel, category, postedAt, notificationKeyHash, status]
+    NotificationMetadataRecord:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId: { type: string, format: uuid }
+        sequence: { type: integer, minimum: 1 }
+        packageName: { type: string, minLength: 3, maxLength: 255 }
+        appLabel: { type: string, minLength: 1, maxLength: 80 }
+        category: { type: string, enum: [message, social, system, promotion, other, unknown] }
+        postedAt: { type: string, format: date-time }
+        receivedAt: { type: string, format: date-time }
+        status: { type: string, enum: [active, removed] }
+        removedAt: { type: [string, 'null'], format: date-time }
+      required: [eventId, sequence, packageName, appLabel, category, postedAt, receivedAt, status, removedAt]
+    NotificationMetadataPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationMetadataRecord' }
+        nextCursor: { type: [string, 'null'], maxLength: 512 }
+      required: [items, nextCursor]
+    NotificationHistoryDeletion:
+      type: object
+      additionalProperties: false
+      properties:
+        status: { type: string, const: deleted }
+        deletedCount: { type: integer, minimum: 0 }
+      required: [status, deletedCount]
+    DeviceInfo:
+      type: object
+      additionalProperties: false
+      properties:
+        manufacturer: { type: string, minLength: 1, maxLength: 80 }
+        model: { type: string, minLength: 1, maxLength: 120 }
+        androidVersion: { type: string, minLength: 1, maxLength: 40 }
+        androidSdk: { type: integer, minimum: 26, maximum: 100 }
+        appVersion: { type: string, minLength: 1, maxLength: 40 }
+      required: [manufacturer, model, androidVersion, androidSdk, appVersion]
+    DeviceTokenPair:
+      type: object
+      additionalProperties: false
+      properties:
+        deviceId: { type: string, format: uuid }
+        accessToken: { type: string, minLength: 32 }
+        accessExpiresAt: { type: string, format: date-time }
+        refreshToken: { type: string, minLength: 32 }
+        refreshExpiresAt: { type: string, format: date-time }
+      required: [deviceId, accessToken, accessExpiresAt, refreshToken, refreshExpiresAt]
+    Device:
+      type: object
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: string, maxLength: 80 }
+        manufacturer: { type: [string, 'null'], maxLength: 80 }
+        model: { type: [string, 'null'], maxLength: 120 }
+        androidVersion: { type: [string, 'null'], maxLength: 40 }
+        androidSdk: { type: [integer, 'null'], minimum: 26, maximum: 100 }
+        appVersion: { type: [string, 'null'], maxLength: 40 }
+        status: { type: string, enum: [pending, active, revoked, deleted] }
+        lastSeenAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        batteryPercent: { type: [integer, 'null'], minimum: 0, maximum: 100 }
+        charging: { type: [boolean, 'null'] }
+        batteryObservedAt: { type: [string, 'null'], format: date-time }
+        syncIntervalMinutes: { type: integer, enum: [15, 30, 60], default: 15 }
+        syncRequestedAt: { type: [string, 'null'], format: date-time }
+      required: [id, label, status]
+    SecurityAuditEvent:
+      type: object
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        actorType: { type: string, maxLength: 40 }
+        actorId: { type: string, maxLength: 255 }
+        action: { type: string, maxLength: 100 }
+        targetType: { type: string, maxLength: 80 }
+        targetId: { type: string, maxLength: 255 }
+        outcome: { type: string, maxLength: 40 }
+        metadata: { type: object, additionalProperties: true }
+        createdAt: { type: string, format: date-time }
+      required: [id, actorType, actorId, action, targetType, targetId, outcome, metadata, createdAt]
+    Heartbeat:
+      type: object
+      additionalProperties: false
+      properties:
+        requestId: { type: string, format: uuid }
+        sequence: { type: integer, minimum: 1 }
+        observedAt: { type: string, format: date-time }
+        batteryPercent: { type: integer, minimum: 0, maximum: 100 }
+        charging: { type: boolean }
+        networkTransport: { type: string, enum: [wifi, cellular, ethernet, offline, other, unknown] }
+        appHealth: { type: string, enum: [healthy, degraded, needs_attention, unknown] }
+        deviceInfo: { $ref: '#/components/schemas/DeviceInfo' }
+      required: [requestId, sequence, observedAt, networkTransport, appHealth]
+    CapabilityState:
+      type: object
+      additionalProperties: false
+      properties:
+        capability: { $ref: '#/components/schemas/Capability' }
+        enabled: { type: boolean }
+        consentVersion: { type: [string, 'null'] }
+        osPermissionState: { type: string, enum: [granted, denied, not_required, unknown] }
+        state: { type: string, enum: [disabled, pending_permission, enabled, permission_denied, paused, revoked] }
+        ownerGrantEnabled: { type: boolean }
+        deviceConsentEnabled: { type: boolean }
+        grantVersion: { type: integer, minimum: 0 }
+        grantDisclosureVersion: { type: [string, 'null'] }
+        version: { type: integer, minimum: 0 }
+        userActionAt: { type: [string, 'null'], format: date-time }
+        updatedAt: { type: [string, 'null'], format: date-time }
+      required: [capability, enabled, osPermissionState, state, ownerGrantEnabled, version]
+    OwnerCapabilityState:
+      type: object
+      additionalProperties: false
+      properties:
+        capability: { $ref: '#/components/schemas/Capability' }
+        enabled: { type: boolean }
+        version: { type: integer, minimum: 0 }
+        grantVersion: { type: [string, 'null'] }
+        consentVersion: { type: [string, 'null'] }
+        acceptedConsentVersion: { type: string, minLength: 1, description: Current server-accepted device consent disclosure version for this capability. A receipt is current only when consentEnabled is true and consentVersion equals this value. }
+        consentEnabled: { type: boolean }
+        stateVersion: { type: integer, minimum: 0 }
+        osPermissionState: { type: string, enum: [granted, denied, not_required, unknown] }
+      required: [capability, enabled, version, acceptedConsentVersion, consentEnabled, stateVersion, osPermissionState]

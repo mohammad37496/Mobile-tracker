@@ -1,0 +1,32 @@
+# Local build output
+**/build/
+**/.gradle/
+**/node_modules/
+**/dist/
+**/.next/
+coverage/
+*.iml
+.idea/
+.vscode/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+local.properties
+google-services.json
+secrets/
+
+# Analysis artifacts and reference binaries are not source-controlled
+reference/
+analysis-output/
+*.apk
+*.aab
+*.dex
+
+# OS/editor
+Thumbs.db
+.DS_Store
+desktop.ini
