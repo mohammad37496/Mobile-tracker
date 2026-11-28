@@ -390,6 +390,24 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   });
   assert.equal(exportDenied.status, 400);
 
+  const deletionAdminProvision = await fetch(base + '/owner/members', {
+    method: 'POST', headers,
+    body: JSON.stringify({ username: 'ops.admin.deletion', role: 'admin', password: 'admin-deletion-password-strong-2026' }),
+  });
+  assert.equal(deletionAdminProvision.status, 201);
+  const deletionAdminLogin = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'ops.admin.deletion', password: 'admin-deletion-password-strong-2026' }),
+  });
+  assert.equal(deletionAdminLogin.status, 200);
+  const deletionAdminCookies = deletionAdminLogin.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  const deletionReaderLogin = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'ops.reader.renamed', password: 'reader-password-strong-2026' }),
+  });
+  assert.equal(deletionReaderLogin.status, 200);
+  const deletionReaderCookies = deletionReaderLogin.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+
   const created = await fetch(base + '/owner/data-requests', {
     method: 'POST', headers,
     body: JSON.stringify({ type: 'delete', confirmation: 'I request account deletion.' }),
@@ -398,6 +416,25 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   const request = await created.json();
   assert.equal(request.status, 'pending');
   assert.equal(request.type, 'delete');
+
+  const adminSessionAfterDeletion = await fetch(base + '/auth/session', { headers: { cookie: deletionAdminCookies } });
+  assert.equal(adminSessionAfterDeletion.status, 401, 'existing admin sessions are invalidated immediately after deletion is requested');
+  const readerSessionAfterDeletion = await fetch(base + '/auth/session', { headers: { cookie: deletionReaderCookies } });
+  assert.equal(readerSessionAfterDeletion.status, 401, 'existing reader sessions are invalidated immediately after deletion is requested');
+  const adminLoginAfterDeletion = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'ops.admin.deletion', password: 'admin-deletion-password-strong-2026' }),
+  });
+  assert.equal(adminLoginAfterDeletion.status, 401, 'new admin login is blocked after deletion is requested');
+  const readerLoginAfterDeletion = await fetch(base + '/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'ops.reader.renamed', password: 'reader-password-strong-2026' }),
+  });
+  assert.equal(readerLoginAfterDeletion.status, 401, 'new reader login is blocked after deletion is requested');
+  const ownerSessionAfterDeletion = await fetch(base + '/owner/session', { headers });
+  assert.equal(ownerSessionAfterDeletion.status, 200, 'owner session remains available to inspect account deletion status');
+  const ownerDeletionStatus = await fetch(base + '/owner/data-requests/' + request.id, { headers });
+  assert.equal(ownerDeletionStatus.status, 200, 'owner can inspect the pending deletion request');
 
   const duplicate = await fetch(base + '/owner/data-requests', {
     method: 'POST', headers,
