@@ -1,6 +1,6 @@
 # Mobile Tracker implementation and validation status
 
-Last reviewed: 2026-11-29. Integration worktree: `D:\hirmand\my mobile tracker-mainline`, branch `feature/integrated-mobile-panel-20261129`, based on `49d3c84c12518a25334b957f4a72e7a5c8f6dc22`; latest pushed commit `8c3aeb145f3c70635fc7f888cfebe152e48fd562`. PR #10 remains Draft. GitHub Backend and Web checks passed; the first Android workflow attempt failed during SDK setup because the removed legacy `tools` package was requested. The workflow now installs only supported SDK packages and is awaiting rerun. The original `D:\hirmand\my mobile tracker` checkout and patch backup remain preserved.
+Last reviewed: 2026-11-29. Integration worktree: `D:\hirmand\my mobile tracker-mainline`, branch `feature/integrated-mobile-panel-20261129`, based on `49d3c84c12518a25334b957f4a72e7a5c8f6dc22`; latest pushed commit `8c3aeb145f3c70635fc7f888cfebe152e48fd562`. PR #10 remains Draft. GitHub Backend and Web checks passed; Android CI attempts exposed removed SDK package `tools` and then that API 37 is not in the stable SDK channel. The workflow now requests the API 37 platform from preview channel 3 and is awaiting rerun. The original `D:\hirmand\my mobile tracker` checkout and patch backup remain preserved.
 
 ## Approved product boundary
 
