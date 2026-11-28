@@ -56,6 +56,11 @@ jobs:
           java-version: '17'
           cache: gradle
       - uses: android-actions/setup-android@v3
+        with:
+          # The legacy `tools` SDK package has been removed from Google's repository.
+          packages: platform-tools
+      - name: Install the compile SDK
+        run: sdkmanager --install "platforms;android-37" "build-tools;36.0.0"
       - name: Validate Android client without private Firebase configuration
         run: |
           chmod +x ./gradlew
