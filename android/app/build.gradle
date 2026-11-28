@@ -20,15 +20,20 @@ def releaseStoreFile = providers.gradleProperty('mobileTrackerReleaseStoreFile')
 def releaseStorePassword = providers.environmentVariable('MOBILETRACKER_RELEASE_STORE_PASSWORD').orNull
 def releaseKeyAlias = providers.environmentVariable('MOBILETRACKER_RELEASE_KEY_ALIAS').orNull
 def releaseKeyPassword = providers.environmentVariable('MOBILETRACKER_RELEASE_KEY_PASSWORD').orNull
+// Local/release builds default to the project's current API 37 target. CI may
+// select an older installed SDK platform when the newest preview is not yet
+// published in Google's public SDK repository.
+def configuredCompileSdk = providers.gradleProperty('mobileTrackerCompileSdk').orElse('37').get().toInteger()
+def configuredTargetSdk = providers.gradleProperty('mobileTrackerTargetSdk').orElse('37').get().toInteger()
 
 android {
     namespace 'dev.mobiletracker.companion'
-    compileSdk 37
+    compileSdk configuredCompileSdk
 
     defaultConfig {
         applicationId 'dev.mobiletracker.companion'
         minSdk 26
-        targetSdk 37
+        targetSdk configuredTargetSdk
         versionCode 1
         versionName '0.1.0'
         buildConfigField 'String', 'API_BASE_URL', '"' + escapedApiBaseUrl + '"'

@@ -59,9 +59,11 @@ jobs:
         with:
           # The legacy `tools` SDK package has been removed from Google's repository.
           packages: platform-tools
-      - name: Install the compile SDK
-        run: sdkmanager --install --channel=3 "platforms;android-37" "build-tools;36.0.0"
+      - name: Install the CI compatibility SDK (API 36)
+        run: sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
       - name: Validate Android client without private Firebase configuration
         run: |
           chmod +x ./gradlew
-          ./gradlew :android:app:testDebugUnitTest :android:app:lintDebug :android:app:assembleDebug -PmobileTrackerApiBaseUrl=https://staging.invalid/v1
+          # The workstation validates the configured API 37 target; CI uses the latest
+          # public stable platform available to hosted runners until API 37 is published.
+          ./gradlew :android:app:testDebugUnitTest :android:app:lintDebug :android:app:assembleDebug -PmobileTrackerCompileSdk=36 -PmobileTrackerTargetSdk=36 -PmobileTrackerApiBaseUrl=https://staging.invalid/v1
