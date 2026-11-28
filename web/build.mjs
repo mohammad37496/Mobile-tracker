@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const output = join(root, 'dist');
-const pages = ['index.html', 'landing.html'];
+const pages = ['index.html', 'landing.html', 'features.html', 'help.html', 'about.html'];
 const pageAssets = [];
 for (const page of pages) {
   const html = await readFile(join(root, page), 'utf8');
@@ -17,7 +17,7 @@ for (const asset of checkedAssets) {
   await stat(path);
 }
 await mkdir(output, { recursive: true });
-for (const file of ['index.html', 'landing.html', 'landing.css', 'app.js', 'styles.css']) await cp(join(root, file), join(output, file));
+for (const file of ['index.html', 'landing.html', 'features.html', 'help.html', 'about.html', 'landing.css', 'public-pages.css', 'app.js', 'styles.css']) await cp(join(root, file), join(output, file));
 const builtHtml = await readFile(join(output, 'index.html'), 'utf8');
 const builtApp = await readFile(join(output, 'app.js'), 'utf8');
 if (!builtHtml.includes('name="mobiletracker-api"') || !builtApp.includes('dc_csrf')) throw new Error('Built dashboard is missing same-origin API/CSRF configuration.');

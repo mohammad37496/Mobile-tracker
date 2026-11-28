@@ -24,7 +24,7 @@
 |---|---|
 | `android/` | اپ اندروید و همگام‌سازی امن |
 | `server/` | API، PostgreSQL، migrationها و worker |
-| `web/` | صفحه معرفی فارسی، پنل خصوصی و واکشی هم‌مبدأ API |
+| `web/` | صفحات عمومی فارسی (`/`، `/features`، `/help`، `/about`)، پنل خصوصی `/dashboard` و واکشی هم‌مبدأ API |
 | `contracts/openapi.yaml` | قرارداد API |
 | `docs/` | معماری، امنیت و راهنمای استقرار |
 | `liara.json` | تنظیمات برنامه اصلی Liara |

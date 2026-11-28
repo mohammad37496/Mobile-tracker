@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101d35">
+  <meta name="description" content="راهنمای نصب، اتصال گوشی سازمانی، رضایت دستگاه و عیب‌یابی همگام‌سازی Mobile Tracker.">
+  <title>راهنمای راه‌اندازی | Mobile Tracker</title>
+  <link rel="stylesheet" href="./landing.css">
+  <link rel="stylesheet" href="./public-pages.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">رفتن به محتوای اصلی</a>
+  <header class="site-header"><div class="container header-inner">
+    <a class="brand" href="/" aria-label="Mobile Tracker، صفحه اصلی"><span class="brand-mark" aria-hidden="true">M</span><span><strong>Mobile Tracker</strong><small>مدیریت دستگاه‌های سازمانی</small></span></a>
+    <nav class="main-nav" aria-label="ناوبری اصلی"><a href="/features">قابلیت‌ها</a><a href="/help" aria-current="page">راهنمای راه‌اندازی</a><a href="/about">درباره ما</a><a href="/#privacy">حریم خصوصی</a></nav>
+    <details class="mobile-menu"><summary>منو</summary><nav aria-label="ناوبری موبایل"><a href="/features">قابلیت‌ها</a><a href="/help">راهنما</a><a href="/about">درباره ما</a><a href="/#privacy">حریم خصوصی</a></nav></details>
+    <a class="button button-outline header-login" href="/dashboard">ورود به پنل <span aria-hidden="true">←</span></a><a class="mobile-login" href="/dashboard">ورود</a>
+  </div></header>
+  <main id="main">
+    <section class="content-hero"><div class="container"><span class="eyebrow">راهنمای شروع</span><h1>اتصال گوشی با اطلاع و انتخاب کاربر</h1><p>این راهنما برای مالک سازمان و کاربر دستگاه نوشته شده است. نصب باید آشکارا انجام شود و کاربر باید بداند چه اطلاعات محدودی به حساب سازمان ارسال می‌شود.</p></div></section>
+    <section class="content-section"><div class="container"><h2 class="content-heading">مراحل راه‌اندازی</h2><div class="guide-steps">
+      <article class="guide-step"><span>۱</span><div><h2>ورود مالک و آماده‌سازی حساب</h2><p>مالک با نام کاربری و رمز عبور خصوصی وارد <a href="/dashboard">داشبورد</a> می‌شود. در صورت نیاز، اعضای سازمان و نقش مدیر یا مشاهده‌گر را از بخش اعضا تعریف می‌کند.</p></div></article>
+      <article class="guide-step"><span>۲</span><div><h2>نصب برنامه روی گوشی سازمانی</h2><p>نسخه Android را از مسیر توزیع مورد تأیید سازمان نصب کنید. نام برنامه و هدف آن باید برای کاربر دستگاه روشن باشد؛ از مخفی‌کردن آیکون یا غیرفعال‌کردن قابلیت‌های امنیتی Android استفاده نکنید.</p></div></article>
+      <article class="guide-step"><span>۳</span><div><h2>ورود کاربر و پذیرش اطلاعیه</h2><p>کاربر با حساب مجاز وارد می‌شود، متن اطلاعیه حریم خصوصی جاری را می‌خواند و فقط در صورت موافقت آن را می‌پذیرد. رسید پذیرش برای همان دستگاه ثبت می‌شود.</p></div></article>
+      <article class="guide-step"><span>۴</span><div><h2>فعال‌سازی سلامت دستگاه</h2><p>برای گزارش باتری و وضعیت شارژ، کاربر رضایت سلامت دستگاه را در برنامه فعال می‌کند و مالک نیز مجوز متناظر را از پنل صادر می‌کند.</p></div></article>
+      <article class="guide-step"><span>۵</span><div><h2>همگام‌سازی و بررسی وضعیت</h2><p>گوشی پس از اتصال اینترنت و اجرای زمان‌بندی Android گزارش را ارسال می‌کند. مالک آخرین ارتباط، باتری و وضعیت دستگاه را در داشبورد می‌بیند. زمان‌بندی دقیق به Doze و سیاست سازنده گوشی وابسته است.</p></div></article>
+    </div><div class="guide-note">فراداده اعلان اختیاری است و به‌صورت پیش‌فرض خاموش می‌ماند. فعال‌سازی آن نیازمند رضایت جداگانه دستگاه، مجوز Notification Access در Android، انتخاب دستی برنامه‌ها روی گوشی و allowlist مالک است. متن اعلان، عنوان، فرستنده و محتوای پیام جمع‌آوری نمی‌شود.</div></div></section>
+    <section class="content-section soft"><div class="container"><h2 class="content-heading">پرسش‌های متداول</h2><div class="faq-list">
+      <details><summary>چرا دستگاه هنوز آفلاین نمایش داده می‌شود؟</summary><p>اتصال اینترنت، محدودیت مصرف باتری و اجرای پس‌زمینه Android را بررسی کنید. JobScheduler ممکن است به‌دلیل Doze یا سیاست سازنده با تأخیر اجرا شود؛ فاصله ۱۵ دقیقه تضمین زمان دقیق نیست.</p></details>
+      <details><summary>آیا می‌توان رضایت یک قابلیت را لغو کرد؟</summary><p>بله. کاربر دستگاه می‌تواند رضایت همان قابلیت را از تنظیمات برنامه لغو کند و مالک نیز می‌تواند مجوز سمت سازمان را پس بگیرد. با لغو هرکدام، دریافت داده جدید متوقف می‌شود.</p></details>
+      <details><summary>چرا تاریخچه اعلان‌ها خالی است؟</summary><p>این بخش فقط برای مالک نمایش داده می‌شود و به رضایت مستقل دستگاه، Notification Access، انتخاب برنامه و allowlist مالک نیاز دارد. تاریخچه از زمان فعال‌سازی آغاز می‌شود.</p></details>
+      <details><summary>آیا برنامه پیام‌ها یا مکان گوشی را می‌خواند؟</summary><p>خیر. نسخه فعلی فقط سلامت دستگاه و فراداده محدود اعلان‌های انتخابی را پشتیبانی می‌کند. متن پیام‌ها، تماس‌ها، مخاطبان، فایل‌ها، دوربین، میکروفون و موقعیت مکانی خارج از محدوده محصول‌اند.</p></details>
+      <details><summary>چگونه اتصال گوشی را لغو کنیم؟</summary><p>مالک می‌تواند دستگاه را از بخش دستگاه‌ها در داشبورد لغو اتصال کند. پس از لغو، اعتبارنامه دستگاه برای دسترسی بعدی معتبر نخواهد بود.</p></details>
+    </div></div></section>
+    <section class="content-cta"><div class="container"><div><h2>برای بررسی وضعیت وارد پنل شوید</h2><p>اطلاعات هر گوشی فقط پس از احراز هویت و بررسی دسترسی نمایش داده می‌شود.</p></div><a class="button button-light" href="/dashboard">ورود به داشبورد ←</a></div></section>
+  </main>
+  <footer class="site-footer"><div class="container footer-inner"><a class="brand footer-brand" href="/"><span class="brand-mark">M</span><span><strong>Mobile Tracker</strong><small>مدیریت شفاف دستگاه‌های سازمانی</small></span></a><p>استفاده فقط برای دستگاه‌های متعلق به سازمان و با اطلاع و رضایت کاربر مجاز است.</p><nav class="footer-links" aria-label="پیوندهای تکمیلی"><a href="/features">قابلیت‌ها</a><a href="/help">راهنما</a><a href="/about">درباره ما</a></nav><span>© ۲۰۲۶ Mobile Tracker</span></div></footer>
+</body>
+</html>
