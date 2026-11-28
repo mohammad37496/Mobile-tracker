@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { isWorkerSchemaReady } from './data-request-worker.mjs';
-import { checkWorkerReadiness, WORKER_SCHEMA_REQUIRED_RELATIONS } from './schema-readiness.mjs';
+import { checkWorkerReadiness, WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from './schema-readiness.mjs';
 
 const dataRequestRepositorySource = await readFile(new URL('../db/data-request-repository.mjs', import.meta.url), 'utf8');
 const migrationRunnerSource = await readFile(new URL('../db/migrate.mjs', import.meta.url), 'utf8');
@@ -56,14 +56,15 @@ test('worker stays paused until the FCM migration is recorded', async () => {
   assert.equal(repository.queries.length, 2);
 });
 
-test('worker becomes ready only after the FCM, notification lifecycle, privacy notice and account member credential migrations are recorded', async () => {
+test('worker readiness requires every migration in the complete ordered ledger', async () => {
   const repository = repositoryWithSchema();
   assert.equal(await isWorkerSchemaReady(repository), true);
   assert.equal(repository.queries.length, 2);
-  assert.match(repository.queries[1], /0013_fcm_device_tokens\.sql/);
-  assert.match(repository.queries[1], /0014_notification_metadata_lifecycle\.sql/);
-  assert.match(repository.queries[1], /0015_device_privacy_notice_receipts\.sql/);
-  assert.match(repository.queries[1], /0016_account_member_credentials\.sql/);
+  assert.equal(WORKER_SCHEMA_REQUIRED_MIGRATIONS.length, 16);
+  assert.equal(new Set(WORKER_SCHEMA_REQUIRED_MIGRATIONS).size, 16);
+  for (const migration of WORKER_SCHEMA_REQUIRED_MIGRATIONS) {
+    assert.match(repository.queries[1], new RegExp(migration.replaceAll('.', '\\.')));
+  }
   assert.match(repository.queries[1], /account_member_credentials/);
 });
 
@@ -77,4 +78,11 @@ test('split-worker readiness reports pending schema and database errors instead 
     error: 'database_unavailable',
   });
   assert.deepEqual(await checkWorkerReadiness(repositoryWithSchema()), { ready: true, error: null });
+});
+
+test('worker migration ledger exactly matches every checked-in migration file', async () => {
+  const migrationFiles = (await readdir(new URL('../db/migrations/', import.meta.url)))
+    .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
+    .sort();
+  assert.deepEqual([...WORKER_SCHEMA_REQUIRED_MIGRATIONS], migrationFiles);
 });
