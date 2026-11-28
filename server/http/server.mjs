@@ -23,7 +23,7 @@ import { hashOpaqueToken } from '../core/device-credentials.mjs';
 import { isValidDeviceInfo } from '../core/device-info.mjs';
 import { isProductCapability } from '../core/product-scope.mjs';
 import { sealPushToken, createFirebasePushSender } from '../core/firebase-push.mjs';
-import { WORKER_SCHEMA_REQUIRED_RELATIONS } from '../worker/schema-readiness.mjs';
+import { WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from '../worker/schema-readiness.mjs';
 
 const defaultRepo=new DataRequestRepository();
 const sourceWebRoot=resolve(dirname(fileURLToPath(import.meta.url)),'../../web');
@@ -74,6 +74,9 @@ const POLICY_HTTP_STATUS=Object.freeze({
 const DATABASE_CONNECTION_CODES = new Set(['ECONNREFUSED','ECONNRESET','ETIMEDOUT','EHOSTUNREACH','ENETUNREACH','ENOTFOUND','EAI_AGAIN','EPIPE']);
 const requiredSchemaRelationChecks = WORKER_SCHEMA_REQUIRED_RELATIONS
   .map((relation) => `to_regclass('${relation}') IS NOT NULL`)
+  .join('\n          AND ');
+const requiredSchemaMigrationChecks = WORKER_SCHEMA_REQUIRED_MIGRATIONS
+  .map((version) => `EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='${version}')`)
   .join('\n          AND ');
 const safeDatabaseErrorLabel = (error) => {
   const name = typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : 'Error';
@@ -249,20 +252,15 @@ return createServer(async(req,res)=>{
         if(!migrationTable.rows[0]?.migration_table_exists)return json(res,503,{status:'not_ready',error:'schema_migrations_pending'});
         const readiness=await readinessPool.query(`SELECT
           ${requiredSchemaRelationChecks}
-          AND EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='0013_fcm_device_tokens.sql')
+          AND ${requiredSchemaMigrationChecks}
           AND to_regclass('devicecontrol.rate_limit_buckets_expiry_idx') IS NOT NULL
           AND to_regclass('devicecontrol.upload_intents_expiry_idx') IS NOT NULL
           AND to_regclass('devicecontrol.user_files_upload_url_expiry_idx') IS NOT NULL
-          AND EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='0010_upload_pause_generation_and_file_expiry.sql')
-          AND EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='0011_device_snapshot_metadata.sql')
           AND to_regclass('devicecontrol.data_requests_account_requested_idx') IS NOT NULL
           AND to_regclass('devicecontrol.location_samples_received_at_idx') IS NOT NULL
           AND to_regclass('devicecontrol.notification_metadata_received_at_idx') IS NOT NULL
           AND to_regclass('devicecontrol.notification_metadata_key_idx') IS NOT NULL
           AND to_regclass('devicecontrol.notification_metadata_package_time_idx') IS NOT NULL
-          AND EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='0014_notification_metadata_lifecycle.sql')
-          AND EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='0015_device_privacy_notice_receipts.sql')
-          AND EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='0016_account_member_credentials.sql')
           AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='devicecontrol' AND table_name='devices' AND column_name='privacy_notice_version')
           AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='devicecontrol' AND table_name='devices' AND column_name='privacy_notice_accepted_at')
           AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='devicecontrol' AND table_name='notification_metadata_events' AND column_name='app_label')

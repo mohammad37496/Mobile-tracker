@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createApiServer, policyHttpStatus, shutdownApiServer } from './server.mjs';
 import { PolicyError } from '../core/capability-policy.mjs';
 import { hashOwnerPassword, issueOwnerSession } from './owner-password-auth.mjs';
-import { WORKER_SCHEMA_REQUIRED_RELATIONS } from '../worker/schema-readiness.mjs';
+import { WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from '../worker/schema-readiness.mjs';
 
 test('OpenAPI documents current device, heartbeat and browser-session responses and cookie issuer', async () => {
   const contract = (await readFile(new URL('../../contracts/openapi.yaml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
@@ -134,7 +134,7 @@ test('API readiness fails closed for each worker-required relation and each requ
   assert.equal(new Set(WORKER_SCHEMA_REQUIRED_RELATIONS).size,25);
   const missingChecks=[
     ...WORKER_SCHEMA_REQUIRED_RELATIONS.map((relation)=>({label:relation,sql:`to_regclass('${relation}') IS NOT NULL`})),
-    ...['0013_fcm_device_tokens.sql','0014_notification_metadata_lifecycle.sql','0015_device_privacy_notice_receipts.sql','0016_account_member_credentials.sql']
+    ...WORKER_SCHEMA_REQUIRED_MIGRATIONS
       .map((version)=>({label:`migration ${version}`,sql:`version='${version}'` })),
   ];
   let missingCheck=null;
