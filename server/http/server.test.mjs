@@ -313,6 +313,26 @@ test('same-origin dashboard serves its application and both public and private s
     assert.match(await landingStylesheet.text(),/\.hero-grid/);
   }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
+test('public features, setup guide and about pages are served as Persian RTL product pages',async()=>{
+  const server=createApiServer();
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const base=`http://127.0.0.1:${server.address().port}`;
+    for(const [path,title] of [['/features','قابلیت‌های در دسترس'],['/help','مراحل راه‌اندازی'],['/about','هدف محصول']]){
+      const response=await fetch(base+path);
+      assert.equal(response.status,200,`${path} must be served`);
+      const html=await response.text();
+      assert.match(html,/<html lang="fa" dir="rtl">/);
+      assert.match(html,new RegExp(title));
+      assert.match(html,/href="\/dashboard"/);
+      assert.match(html,/href="\/help"/);
+    }
+    const styles=await fetch(base+'/public-pages.css');
+    assert.equal(styles.status,200);
+    assert.match(styles.headers.get('content-type'),/text\/css/);
+    assert.match(await styles.text(),/\.content-hero/);
+  }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
 test('parameterized owner routes match and require authentication',async()=>{
   const server=createApiServer();
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));

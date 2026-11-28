@@ -13,8 +13,8 @@ Location, installed-app inventory, files, SMS/calls, personal content, app-usage
 | Layer | Current implementation |
 |---|---|
 | Android | Native Kotlin app, owner-password enrollment, independent per-install device credentials encrypted with Android Keystore, mandatory versioned privacy notice, separate health/notification consent, JobScheduler heartbeat and optional FCM data-only sync command |
-| Backend | Node.js 24 ESM API, same-origin public landing page at `/` and private RTL dashboard at `/dashboard`, private owner/member authentication, account/device authorization, transactional capability gates, rate limiting and security audit |
-| Web | Persian RTL public product page and private device dashboard; same-origin API, short-lived HttpOnly session cookie and CSRF protection |
+| Backend | Node.js 24 ESM API, same-origin public pages at `/`, `/features`, `/help`, `/about` and private RTL dashboard at `/dashboard`, private owner/member authentication, account/device authorization, transactional capability gates, rate limiting and security audit |
+| Web | Multi-page Persian RTL public product site (landing, features, setup/FAQ and about) plus private device dashboard; same-origin API, short-lived HttpOnly session cookie and CSRF protection |
 | Membership | Existing `account_members` roles `owner/admin/reader`; migration 0016 adds scrypt credentials for admin/reader linked by FK to existing membership rows; no parallel account system |
 | Database | PostgreSQL, schema `devicecontrol`, additive migrations 0001–0016, SHA-256 migration checksums and advisory-lock migration runner |
 | Worker | Independent child process under the same Docker App supervisor; durable data-request queue, lease renewal, retries, retention and fail-closed legacy cleanup |
@@ -27,14 +27,14 @@ The active Liara app list contains only `mobile-tracker`; no separate worker app
 
 | Check | Result | Qualification |
 |---|---|---|
-| Backend tests | Latest full `npm.cmd test`: 211 tests, 209 passed, 0 failed, 2 intentionally skipped | Includes runtime migration-runner tests, PostgreSQL PGlite integration, 25-relation worker/API readiness checks and public/private page route tests. Earlier `npm.cmd audit --omit=dev`: 0 vulnerabilities |
+| Backend tests | Latest full `npm.cmd test`: 213 tests, 211 passed, 0 failed, 2 intentionally skipped | Includes runtime migration-runner tests, PostgreSQL PGlite integration, 25-relation worker/API readiness checks, complete 16-file migration ledger checks and public/private page route tests |
 | Backend dependencies | `firebase-admin` upgraded to 14.5.1; ESM app/messaging imports pass; `npm.cmd audit --omit=dev`: 0 vulnerabilities | Source uses ESM entry points and Node 24; no legacy namespace API is used |
-| Web | Latest full suite 55/55 tests, `npm.cmd run build`: success | Includes the public landing page, `/dashboard` private route, local-asset checks, and fail-closed owner grant version handling. Build checks 11 page/module assets; no database URL or browser bearer-token storage |
+| Web | Latest full suite 58/58 tests, `npm.cmd run build`: success | Includes landing/features/help/about pages, responsive mobile navigation contracts, `/dashboard` private route, local-asset checks, and fail-closed owner grant version handling. Build checks 12 page/module assets; no database URL or browser bearer-token storage |
 | Android | Gradle 9.9.3; latest unit suite 53/53; `assembleDebug` success; `lintDebug` success | Includes explicit notification-withdrawal clearing local consent/outbox and package-name validation matching backend grammar. Debug APK rebuilt after these fixes with `-PmobileTrackerApiBaseUrl=https://mobile-tracker.liara.run/v1`; generated `BuildConfig.API_BASE_URL` verified. Current APK: `android/app/build/outputs/apk/debug/app-debug.apk` (3,937,824 bytes; SHA-256 `2F74AE3659C4CE6D1BD6ECBA85CD18297F56EDA20663FA76F80CF6F6B88ED546`). Privacy notice and notification/permission dialogs have Persian/English resources; policy remains `privacy-notice-v2` because only localization changed. No emulator or physical device was available for end-to-end testing |
 | Android release | `validateMobileTrackerReleaseConfiguration` intentionally fails without the existing private signing keystore and its four environment variables | The supplied HTTPS `/v1` API URL passed validation; no signing key/password was read or generated |
 | Debug API target | The default build still has an empty API URL; the current debug artifact embeds `https://mobile-tracker.liara.run/v1` | The URL is a public endpoint, not a credential. Debug signing is not a production release |
 | Docker context | Regression test confirms Android source, local properties, Firebase client config, signing material and service-account JSON are excluded | Docker CLI/Engine is unavailable locally; remote Liara build has not been run |
-| Git | GitHub PR [#1](https://github.com/mohammad37496/Mobile-tracker/pull/1) merged; `main` is `9321ad088e361e99691f35aa41b98f59a0b13179` and contains the complete 174-file application source | The workspace initially had no `.git` and the remote contained only a README. A local repository was initialized from the existing `main` commit, the source was published on `feature/public-landing-20261128`, and PR #1 was squash-merged. No predecessor repository metadata was copied |
+| Git | PRs [#1](https://github.com/mohammad37496/Mobile-tracker/pull/1), [#2](https://github.com/mohammad37496/Mobile-tracker/pull/2) and [#3](https://github.com/mohammad37496/Mobile-tracker/pull/3) merged; latest observed `main` SHA `a24e8b3f63ad4e2dadbb87476b97f0c7c2122dba` | PR #3 added complete migration-ledger readiness and the first GitHub Actions CI workflow. Its CI run completed successfully: Backend tests and Web tests/build both succeeded. No predecessor repository metadata was copied |
 
 ## Live Liara and PostgreSQL evidence
 
@@ -45,15 +45,15 @@ The active Liara app list contains only `mobile-tracker`; no separate worker app
 | App environment | 13 variable names are configured, including database, JWT, owner, web origin and Firebase/FCM settings; values were not read or printed |
 | Container runtime | Node.js 24.22.3 |
 | `/healthz` | HTTP 200 |
-| `/readyz` | HTTP 200 with `{"status":"ready"}` from the live API, despite the database ledger being at 0013; this is a confirmed false-positive from stale deployed readiness code |
-| Dashboard static modules | Live `/landing.css` and `/dashboard` both return HTTP 404; `/` still serves the old dashboard title. Current source serves the landing page at `/` and dashboard at `/dashboard`; deployment is pending |
-| Production migration ledger | Read-only query confirms 13 migrations recorded; latest `0013_fcm_device_tokens.sql`; 0014, 0015 and 0016 are pending; `account_member_credentials` is absent |
+| `/readyz` | HTTP 200 with `{"status":"ready"}` from the live API, despite the database ledger being at 0013; this remains a confirmed false-positive from stale deployed readiness code |
+| Public and dashboard routes | Live `/landing.css` and `/dashboard` return HTTP 404; `/` still serves the old dashboard title. The merged source serves the landing page at `/` and dashboard at `/dashboard`; deployment is pending |
+| Production migration ledger | Read-only query of `devicecontrol.schema_migrations` confirms exactly 13 rows: `0001`–`0013`, including `0012_device_sync_controls.sql`; 0014, 0015 and 0016 are pending; `account_member_credentials` is absent |
 | Deployed source | Live dashboard bundle is older than local built assets; deployed API readiness is older than current source's 0016/schema checks |
 | Worker log | Release v16 recorded `Worker paused (schema_migrations_pending)` at startup. Older v7 logs showed `42P01` before the worker readiness gate was corrected |
 | Backup | `liara db backup list --name theglobalinformationnetwork --output json` returned `[]`. `liara db backup create` failed because the PostgreSQL service is private and not reachable through the CLI backup flow. No provider-native backup has been confirmed in Liara Console |
 | Production changes in this pass | No backup, migration, deploy, environment mutation, DNS change or production data write was performed |
 
-The local API source requires migrations 0013–0016, the relevant schema objects and the existing owner membership before `/readyz` succeeds. Worker readiness now checks every relation used by worker jobs and maintenance, as well as migration markers. The deployed image/bundle is stale and must be replaced with the current `server/Dockerfile` image. The current database ledger is missing 0014–0016; do not treat the old image's `/readyz` 200 as a release gate. No production migration or deployment is allowed until a valid provider-native backup is confirmed.
+The merged API and worker readiness now require every migration marker in the checked-in ledger from `0001` through `0016`, all 25 required relations and the existing owner membership before `/readyz` succeeds. A regression test compares the readiness ledger exactly to every checked-in migration filename. The deployed image is stale and still returns a false-positive `/readyz` 200; it must be replaced with the current `server/Dockerfile` image. The production database has migrations 0014–0016 pending; do not treat the old image's `/readyz` 200 as a release gate. No production migration or deployment is allowed until a valid provider-native backup is confirmed.
 
 ## APK reference parity
 
@@ -79,6 +79,8 @@ The static APK audit and operational acceptance register are maintained in [`apk
 - Fixed notification-consent withdrawal so local consent, activation state and pending metadata are cleared before server revocation; aligned manually entered Android package-name validation with the backend's segment grammar. Android 53/53 tests, debug assembly and lint passed.
 - Fixed dashboard notification grant/revoke to use the server-returned `acceptedGrantVersion` instead of hardcoding the default disclosure version. Web 53/53 tests and build passed.
 - Added the public Persian RTL product page at `/` with product overview, safe capabilities, consent/privacy explanation, onboarding steps and private-dashboard links. Moved the private dashboard route to `/dashboard`; the API remains same-origin under `/v1`. Web 55/55 tests and build passed.
+- Added public `/features`, `/help` and `/about` pages with Persian RTL content, mobile dropdown navigation, installation/consent guide and FAQ. The pages describe only implemented product capabilities and explicitly identify unsupported surveillance features as out of scope. Web 58/58 tests and 12-asset build passed; backend 213 tests (211 passed, 2 intentionally skipped) and static-route regression passed.
+- Fixed API and Worker readiness to require the complete ordered migration ledger `0001`–`0016`, including `0012`; added exact directory/ledger parity coverage. PR #3 merged as `a24e8b3f63ad4e2dadbb87476b97f0c7c2122dba`; GitHub Actions CI passed both Backend tests and Web tests/build jobs.
 
 ## Remaining release blockers
 

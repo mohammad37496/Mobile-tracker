@@ -15,6 +15,7 @@ test('Docker build context excludes Android source, local signing material and F
   for (const pattern of [
     'android/',
     'gradle/',
+    'web/dist/',
     'local.properties',
     'google-services.json',
     '*.jks',

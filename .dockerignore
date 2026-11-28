@@ -2,6 +2,7 @@
 .env
 .env.*
 **/node_modules
+web/dist/
 **/.gradle
 **/build
 analysis-output
