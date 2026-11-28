@@ -312,6 +312,7 @@ export class DataRequestRepository extends PostgresRepository {
   }
 
   async claimDataRequestJob({ workerId, now = new Date(), leaseMs = 300000 }) {
+    if (!Number.isSafeInteger(leaseMs) || leaseMs < 1) throw new Error('Worker lease duration must be a positive safe integer.');
     return this.transaction(async (client) => {
       const result = await client.query(
         "WITH candidate AS (SELECT id FROM devicecontrol.data_request_jobs WHERE attempts<max_attempts AND ((status='pending' AND available_at<=$1) OR (status='processing' AND locked_at<=$1-($3 * interval '1 millisecond'))) ORDER BY available_at,created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE devicecontrol.data_request_jobs j SET status='processing',attempts=j.attempts+1,locked_at=$1,locked_by=$2,updated_at=$1 FROM candidate WHERE j.id=candidate.id RETURNING j.*",
@@ -324,19 +325,19 @@ export class DataRequestRepository extends PostgresRepository {
         "INSERT INTO devicecontrol.security_audit_events(id,account_id,actor_type,actor_id,action,target_type,target_id,outcome) VALUES($1,$2,'system',$3,'data_request.processing','data_request',$4,'started')",
         [randomUUID(), row.account_id, workerId, row.data_request_id],
       );
-      return { id: row.id, dataRequestId: row.data_request_id, accountId: row.account_id, type: row.job_type, attempts: row.attempts, maxAttempts: row.max_attempts, workerId };
+      return { id: row.id, dataRequestId: row.data_request_id, accountId: row.account_id, type: row.job_type, attempts: row.attempts, maxAttempts: row.max_attempts, workerId, leaseMs };
     });
   }
 
   async renewDataRequestJobLease({job,now=new Date()}) {
-    const result=await this.pool.query("UPDATE devicecontrol.data_request_jobs SET locked_at=$3,updated_at=$3 WHERE id=$1 AND status='processing' AND locked_by=$2 RETURNING id",[job.id,job.workerId,now]);
+    const result=await this.pool.query("UPDATE devicecontrol.data_request_jobs SET locked_at=$3,updated_at=$3 WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') RETURNING id",[job.id,job.workerId,now,job.leaseMs]);
     return result.rowCount?{status:'renewed'}:{status:'lost'};
   }
 
-  async deferDataRequestJob({job,availableAt,reason}) {
+  async deferDataRequestJob({job,availableAt,reason,now=new Date()}) {
     if(!['storage_cleanup_required','upload_intents_pending'].includes(reason))throw new Error('Invalid worker deferral reason.');
     return this.transaction(async(client)=>{
-      const updated=await client.query("UPDATE devicecontrol.data_request_jobs SET status='pending',attempts=GREATEST(attempts-1,0),available_at=$2,locked_at=NULL,locked_by=NULL,last_error_code=$3,updated_at=now() WHERE id=$1 AND status='processing' AND locked_by=$4 RETURNING data_request_id,account_id",[job.id,availableAt,reason,job.workerId]);
+      const updated=await client.query("UPDATE devicecontrol.data_request_jobs SET status='pending',attempts=GREATEST(attempts-1,0),available_at=$2,locked_at=NULL,locked_by=NULL,last_error_code=$3,updated_at=$5 WHERE id=$1 AND status='processing' AND locked_by=$4 AND locked_at>$5::timestamptz-($6::double precision * interval '1 millisecond') RETURNING data_request_id,account_id",[job.id,availableAt,reason,job.workerId,now,job.leaseMs]);
       if(!updated.rowCount)throw Object.assign(new Error('Job lease was lost.'),{code:'job_lease_lost'});
       await client.query("UPDATE devicecontrol.data_requests SET status='pending' WHERE id=$1 AND status='processing'",[updated.rows[0].data_request_id]);
       await client.query("INSERT INTO devicecontrol.security_audit_events(id,account_id,actor_type,actor_id,action,target_type,target_id,outcome,safe_metadata) VALUES($1,$2,'system',$3,'data_request.deferred','data_request',$4,'pending',jsonb_build_object('code',$5::text))",[randomUUID(),updated.rows[0].account_id,job.workerId,updated.rows[0].data_request_id,reason]);
@@ -395,7 +396,7 @@ export class DataRequestRepository extends PostgresRepository {
     return this.transaction(async (client) => {
       const account=await client.query("SELECT id FROM devicecontrol.accounts WHERE id=$1 AND status='active' AND deletion_requested_at IS NULL FOR UPDATE",[job.accountId]);
       if(!account.rowCount)throw Object.assign(new Error('Account deletion has already been requested.'),{code:'account_deletion_requested'});
-      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 FOR UPDATE", [job.id, job.workerId]);
+      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, job.leaseMs]);
       if (!lock.rowCount) throw Object.assign(new Error('Job lease was lost.'), { code: 'job_lease_lost' });
       const expiresAt = new Date(new Date(now).getTime() + artifactTtlMs);
       await client.query(
@@ -413,7 +414,7 @@ export class DataRequestRepository extends PostgresRepository {
 
   async completeDeleteJob({ job, now = new Date() }) {
     return this.transaction(async (client) => {
-      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 FOR UPDATE", [job.id, job.workerId]);
+      const lock = await client.query("SELECT id FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, job.leaseMs]);
       if (!lock.rowCount) throw Object.assign(new Error('Job lease was lost.'), { code: 'job_lease_lost' });
       const account = await client.query("SELECT id,deletion_requested_at FROM devicecontrol.accounts WHERE id=$1 AND status='active' FOR UPDATE", [job.accountId]);
       if (!account.rowCount || !account.rows[0].deletion_requested_at) throw Object.assign(new Error('Account deletion was not requested.'), { code: 'account_unavailable' });
@@ -454,7 +455,7 @@ export class DataRequestRepository extends PostgresRepository {
   async failDataRequestJob({ job, errorCode, now = new Date(), baseDelayMs = 30000 }) {
     const safeCode = String(errorCode ?? 'worker_error').replace(/[^a-z0-9_-]/gi, '_').slice(0, 80) || 'worker_error';
     return this.transaction(async (client) => {
-      const result = await client.query("SELECT attempts,max_attempts FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 FOR UPDATE", [job.id, job.workerId]);
+      const result = await client.query("SELECT attempts,max_attempts FROM devicecontrol.data_request_jobs WHERE id=$1 AND status='processing' AND locked_by=$2 AND locked_at>$3::timestamptz-($4::double precision * interval '1 millisecond') FOR UPDATE", [job.id, job.workerId, now, job.leaseMs]);
       const row = result.rows[0];
       if (!row) return { status: 'lease_lost' };
       const terminal = row.attempts >= row.max_attempts;

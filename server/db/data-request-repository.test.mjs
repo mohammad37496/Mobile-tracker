@@ -52,7 +52,7 @@ test('account deletion refuses to remove metadata while object storage cleanup i
   });
   const repository = new DataRequestRepository(pool);
   await assert.rejects(
-    repository.completeDeleteJob({ job: { id: 'job-1', workerId: 'worker-1', accountId: 'account-1', dataRequestId: 'request-1' } }),
+    repository.completeDeleteJob({ job: { id: 'job-1', workerId: 'worker-1', accountId: 'account-1', dataRequestId: 'request-1', leaseMs: 300000 } }),
     (error) => error.code === 'storage_cleanup_required',
   );
   assert.equal(pool.statements.some((s) => s.sql.startsWith('DELETE FROM devicecontrol.devices')), false);

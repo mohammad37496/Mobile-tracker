@@ -56,9 +56,11 @@ export async function processExpiredUploadIntentCleanup(repository, storageAdapt
   return cleaned;
 }
 
-export async function processOneDataRequest(repository, workerId, now = new Date(), storageAdapter = null, { leaseRenewalIntervalMs = 60000 } = {}) {
-  const job = await repository.claimDataRequestJob({ workerId, now });
+export async function processOneDataRequest(repository, workerId, now = new Date(), storageAdapter = null, { leaseMs = 300000, leaseRenewalIntervalMs = 60000 } = {}) {
+  const job = await repository.claimDataRequestJob({ workerId, now, leaseMs });
   if (!job) return false;
+  const requestedRenewalIntervalMs = Number.isSafeInteger(leaseRenewalIntervalMs) && leaseRenewalIntervalMs > 0 ? leaseRenewalIntervalMs : 60000;
+  const renewalIntervalMs = Math.max(1, Math.min(requestedRenewalIntervalMs, Math.max(1, Math.floor(job.leaseMs / 2))));
   let leaseLost=false;
   let renewalPromise=null;
   const leaseTimer=typeof repository.renewDataRequestJobLease==='function'
@@ -71,7 +73,7 @@ export async function processOneDataRequest(repository, workerId, now = new Date
         }catch{leaseLost=true;}
         finally{renewalPromise=null;}
       })();
-    },Math.max(1,Math.floor(leaseRenewalIntervalMs)))
+    },renewalIntervalMs)
     : null;
   leaseTimer?.unref?.();
   const assertLease=()=>{if(leaseLost)throw Object.assign(new Error('Data-request worker lease was lost or could not be renewed.'),{code:'job_lease_lost'});};

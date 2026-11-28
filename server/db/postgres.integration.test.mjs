@@ -363,6 +363,37 @@ test('data-request worker can renew only its own active lease', async (t) => {
   assert.equal((await repository.getDataRequestStatus({ accountId: ids.accountId, requestId: request.id })).status, 'processing');
 });
 
+test('expired data-request lease cannot renew, defer, complete or fail before another worker reclaims it', async (t) => {
+  const { database, repository } = await fixture(t);
+  const ids = await seedAccount(database);
+  const request = await repository.createDataRequest({ accountId: ids.accountId, userId: ids.ownerId, type: 'export' });
+  const leaseMs = 1000;
+  const claimedAt = new Date(Date.now() + 1000);
+  const job = await repository.claimDataRequestJob({ workerId: 'expired-worker', now: claimedAt, leaseMs });
+  assert.equal(job.leaseMs, leaseMs);
+  const expiredAt = new Date(claimedAt.getTime() + leaseMs + 1);
+
+  assert.deepEqual(await repository.renewDataRequestJobLease({ job, now: expiredAt }), { status: 'lost' });
+  await assert.rejects(repository.deferDataRequestJob({
+    job, availableAt: new Date(expiredAt.getTime() + 60000), reason: 'storage_cleanup_required', now: expiredAt,
+  }), { code: 'job_lease_lost' });
+  await assert.rejects(repository.completeExportJob({ job, payload: {}, now: expiredAt }), { code: 'job_lease_lost' });
+  await assert.rejects(repository.completeDeleteJob({ job, now: expiredAt }), { code: 'job_lease_lost' });
+  assert.deepEqual(await repository.failDataRequestJob({ job, errorCode: 'stale_worker', now: expiredAt }), { status: 'lease_lost' });
+
+  const unchanged = await database.query('SELECT status,locked_by,locked_at FROM devicecontrol.data_request_jobs WHERE id=$1', [job.id]);
+  assert.equal(unchanged.rows[0].status, 'processing');
+  assert.equal(unchanged.rows[0].locked_by, 'expired-worker');
+  assert.equal(new Date(unchanged.rows[0].locked_at).getTime(), claimedAt.getTime());
+
+  const reclaimed = await repository.claimDataRequestJob({ workerId: 'replacement-worker', now: expiredAt, leaseMs });
+  assert.equal(reclaimed.id, job.id);
+  assert.equal(reclaimed.workerId, 'replacement-worker');
+  assert.deepEqual(await repository.renewDataRequestJobLease({ job: reclaimed, now: new Date(expiredAt.getTime() + 500) }), { status: 'renewed' });
+  await repository.completeExportJob({ job: reclaimed, payload: { recovered: true }, now: new Date(expiredAt.getTime() + 500) });
+  assert.equal((await repository.getDataRequestStatus({ accountId: ids.accountId, requestId: request.id })).status, 'completed');
+});
+
 test('refresh rotation, replay detection and device revocation use the account-to-device-to-family-to-credential lock order', async (t) => {
   const { database, repository } = await fixture(t);
   const ids = await seedAccount(database);
