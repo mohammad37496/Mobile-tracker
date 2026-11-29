@@ -3,7 +3,7 @@ import { extractDeviceMetadataChanges } from './src/device-metadata-history.mjs'
 import { filterDevices, getCapabilitySummary, getDashboardPermissions } from './src/dashboard-state.mjs';
 import { getGlobalPauseAction, getGlobalPausePresentation } from './src/global-pause.mjs';
 import { apiErrorMessage, fetchAllPages } from './src/dashboard-api.mjs';
-import { buildSecurityEventsPath, getConnectivityPresentation, getSecurityEventDisplay } from './src/dashboard-ui.mjs';
+import { buildSecurityEventsPath, getConnectivityPresentation, getSecurityEventDisplay, isDashboardSessionExpired, resolveSecurityEventDeviceFilter } from './src/dashboard-ui.mjs';
 import { createOrganizationMembersApi, getMemberDisplay, validateMemberInput } from './src/dashboard-members.mjs';
 import { fetchNotificationHistory, getNotificationHistoryPresentation, isNotificationConsentCurrent, isNotificationCapabilityEffectivelyActive } from './src/notification-history-state.mjs';
 import { bindAssetCodeForm } from './src/asset-code-form.mjs';
@@ -27,6 +27,7 @@ let globalPauseSaving = false;
 let refreshInFlight = false;
 let securityEventCursor = null;
 let securityRequestVersion = 0;
+let securityEventFilterTouched = false;
 let refreshAfterCurrent = false;
 let organizationMembers = [];
 let organizationMembersLoading = false;
@@ -510,17 +511,24 @@ async function selectDevice(id) {
     renderDetail(device, null, grantResult.reason?.message || 'دریافت وضعیت مجوز ناموفق بود.');
   }
   if (getDashboardPermissions(currentRole).canManageNotifications) {
-    await loadNotifications(id).catch((error) => {
+    try {
+      await loadNotifications(id);
+    } catch (error) {
+      if (isDashboardSessionExpired(error)) { showLogin(); return; }
       $('notification-history').innerHTML = `<p class="form-error">${escapeHtml(error.message)} <button id="retry-notifications" class="button quiet" type="button">تلاش دوباره</button></p>`;
       $('retry-notifications')?.addEventListener('click', () => loadNotifications(id).catch(handleDashboardError));
-    });
+    }
   } else {
     $('notification-device').textContent = device.assetCode || device.label || 'دستگاه انتخاب‌شده';
     $('notification-history').innerHTML = '<p class="empty">مشاهده تاریخچه و مدیریت فراداده اعلان‌ها به نقش مالک محدود است. خلاصه وضعیت رضایت و مجوز این قابلیت در بخش «وضعیت مجوز و رضایت» نمایش داده می‌شود.</p>';
     ['notification-grant-toggle','save-notification-packages','filter-notifications','delete-notification-history','load-more-notifications'].forEach((id) => { if ($(id)) $(id).disabled = true; });
   }
   if (getDashboardPermissions(currentRole).canReadSecurityEvents) {
-    $('security-event-device').value = id;
+    $('security-event-device').value = resolveSecurityEventDeviceFilter({
+      selectedDeviceId:id,
+      currentValue:$('security-event-device').value,
+      userSelected:securityEventFilterTouched,
+    });
     await loadSecurityEvents().catch((error) => renderSecurityEventsError(error));
   }
 }
@@ -778,6 +786,7 @@ $('delete-notification-history').addEventListener('click', async () => {
 });
 
 $('security-event-filter').addEventListener('click', () => loadSecurityEvents().catch(renderSecurityEventsError));
+$('security-event-device').addEventListener('change', () => { securityEventFilterTouched = true; });
 $('member-form').addEventListener('submit', saveOrganizationMember);
 $('member-form-reset').addEventListener('click', resetMemberForm);
 $('retry-members').addEventListener('click', () => loadOrganizationMembers().catch(renderOrganizationMembersError));
