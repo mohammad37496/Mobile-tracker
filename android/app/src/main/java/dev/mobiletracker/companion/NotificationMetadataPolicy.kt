@@ -90,6 +90,11 @@ internal object NotificationConsentReportPolicy {
 internal object NotificationMetadataCaptureLock {
     private val lock = Any()
     fun <T> withLock(block: () -> T): T = synchronized(lock) { block() }
+
+    /** Queue UI-originated mutations so an in-flight network send never blocks the main thread. */
+    fun executeAsync(executor: java.util.concurrent.Executor, block: () -> Unit) {
+        executor.execute { withLock(block) }
+    }
 }
 
 internal object NotificationCapabilityTransmitGate {

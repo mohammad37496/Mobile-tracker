@@ -13,6 +13,63 @@ import java.util.concurrent.atomic.AtomicReference
 
 class DeviceSessionConcurrencyTest {
     @Test
+    fun notificationRevocationLatchDoesNotWaitForCredentialRefreshLock() {
+        DeviceCredentialOperationLock.notificationCollectionRevokedInProcess = false
+        val monitorHeld = CountDownLatch(1)
+        val releaseMonitor = CountDownLatch(1)
+        val setterReturned = CountDownLatch(1)
+        val holder = Thread {
+            synchronized(DeviceCredentialOperationLock.monitor) {
+                monitorHeld.countDown()
+                check(releaseMonitor.await(3, TimeUnit.SECONDS))
+            }
+        }
+        holder.start()
+        assertTrue("credential monitor was not acquired", monitorHeld.await(2, TimeUnit.SECONDS))
+
+        val revoker = Thread {
+            DeviceCredentialOperationLock.onNotificationCollectionRevocationStarted()
+            setterReturned.countDown()
+        }
+        try {
+            revoker.start()
+            assertTrue("revocation latch must close without waiting for refresh", setterReturned.await(250, TimeUnit.MILLISECONDS))
+            assertTrue(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
+        } finally {
+            releaseMonitor.countDown()
+            holder.join(2_000)
+            revoker.join(2_000)
+        }
+        assertFalse("credential monitor holder did not finish", holder.isAlive)
+        assertFalse("revocation setter did not finish", revoker.isAlive)
+    }
+
+    @Test
+    fun storedRevocationCredentialsNeverStartsNetworkRefresh() {
+        val now = Instant.now()
+        val expiredAccess = credentials(
+            access = "a".repeat(48),
+            accessExpiry = now.minusSeconds(1),
+            refresh = "b".repeat(48),
+            refreshExpiry = now.plusSeconds(3600),
+        )
+        val backing = InMemoryCredentialBacking(expiredAccess)
+        val storage = InMemoryCredentialStorage(backing)
+        val refreshCalls = AtomicInteger()
+        val api = object : DeviceSessionApi {
+            override fun refresh(refreshToken: String): ApiResponse {
+                refreshCalls.incrementAndGet()
+                error("storedRevocationCredentials must never perform network refresh")
+            }
+        }
+
+        val current = DeviceSession(api, storage).storedCredentialsForRevocation()
+
+        assertEquals(expiredAccess, current)
+        assertEquals(0, refreshCalls.get())
+    }
+
+    @Test
     fun separateSessionsCannotRefreshTheSameTokenConcurrently() {
         val now = Instant.now()
         val initial = credentials(

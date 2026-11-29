@@ -132,6 +132,7 @@ internal interface DeviceCredentialStorage {
 /** One monitor shared by every session/store instance in this Android process. */
 internal object DeviceCredentialOperationLock {
     val monitor = Any()
+    private val healthConsentRequests = DeviceConsentRequestGeneration()
     @Volatile var refreshUncertainInProcess: Boolean = false
     @Volatile var notificationCollectionRevokedInProcess: Boolean = false
     @Volatile var healthCollectionRevokedInProcess: Boolean = false
@@ -140,31 +141,57 @@ internal object DeviceCredentialOperationLock {
         refreshUncertainInProcess = false
     }
 
-    fun onExplicitNotificationConsentPersisted() = synchronized(monitor) {
+    fun onExplicitNotificationConsentPersisted() {
         notificationCollectionRevokedInProcess = false
     }
 
-    fun onExplicitHealthConsentPersisted() = synchronized(monitor) {
-        healthCollectionRevokedInProcess = false
+    fun onExplicitHealthConsentPersisted(generation: Long) {
+        healthConsentRequests.ifCurrent(generation) { healthCollectionRevokedInProcess = false }
     }
 
-    fun onNotificationCollectionRevocationStarted() = synchronized(monitor) {
+    fun beginHealthConsentRequest(onStarted: () -> Unit): Long = healthConsentRequests.begin {
+        healthCollectionRevokedInProcess = true
+        onStarted()
+    }
+
+    fun beginHealthCollectionRevocation(onStarted: () -> Unit): Long = healthConsentRequests.begin {
+        healthCollectionRevokedInProcess = true
+        onStarted()
+    }
+
+    fun isCurrentHealthConsentRequest(generation: Long): Boolean = healthConsentRequests.isCurrent(generation)
+
+    fun <T> ifCurrentHealthConsentRequest(generation: Long, action: () -> T): T? =
+        healthConsentRequests.ifCurrent(generation, action)
+
+    // These are volatile safety latches. They must be writable without waiting for a refresh
+    // request that holds monitor while doing blocking network I/O.
+    fun onNotificationCollectionRevocationStarted() {
         notificationCollectionRevokedInProcess = true
     }
 
-    fun onHealthCollectionRevocationStarted() = synchronized(monitor) {
-        healthCollectionRevokedInProcess = true
+    fun onHealthCollectionRevocationStarted() {
+        beginHealthCollectionRevocation {}
     }
 
-    fun onNewEnrollmentStarted() = synchronized(monitor) {
+    fun onHealthConsentRequestStarted() {
+        // Keep local health reads blocked until the new server consent is durably recorded.
+        beginHealthConsentRequest {}
+    }
+
+    fun onNewEnrollmentStarted() {
         // A new credential family is not evidence of fresh consent for either capability.
-        notificationCollectionRevokedInProcess = true
-        healthCollectionRevokedInProcess = true
+        healthConsentRequests.begin {
+            notificationCollectionRevokedInProcess = true
+            healthCollectionRevokedInProcess = true
+        }
     }
 
-    fun onCollectionRevocationStarted() = synchronized(monitor) {
-        notificationCollectionRevokedInProcess = true
-        healthCollectionRevokedInProcess = true
+    fun onCollectionRevocationStarted() {
+        healthConsentRequests.begin {
+            notificationCollectionRevokedInProcess = true
+            healthCollectionRevokedInProcess = true
+        }
     }
 }
 
@@ -175,6 +202,12 @@ internal class DeviceSession(
     private val parseRefreshCredentials: (String, Instant) -> DeviceCredentials? = DeviceCredentialValidation::parse,
     private val parseIssuedCredentials: (String, Instant) -> DeviceCredentials? = DeviceCredentialValidation::parse,
 ) {
+    /** Best-effort pre-revocation snapshot; never refreshes and may contain an expired access token. */
+    fun storedCredentialsForRevocation(): DeviceCredentials? = synchronized(DeviceCredentialOperationLock.monitor) {
+        if (store.isRefreshUncertain()) return@synchronized null
+        store.read()
+    }
+
     fun credentials(): DeviceCredentials? {
         return synchronized(DeviceCredentialOperationLock.monitor) {
         if (store.isRefreshUncertain()) return null

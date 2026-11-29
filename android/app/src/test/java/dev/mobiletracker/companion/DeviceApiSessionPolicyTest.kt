@@ -52,6 +52,7 @@ class DeviceApiSessionPolicyTest {
         assertFalse(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
         DeviceCredentialOperationLock.onHealthCollectionRevocationStarted()
         assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
+        val healthConsentRequest = DeviceCredentialOperationLock.beginHealthConsentRequest {}
         DeviceCredentialOperationLock.refreshUncertainInProcess = true
         DeviceCredentialOperationLock.onCredentialsPersisted()
         assertTrue(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
@@ -60,7 +61,7 @@ class DeviceApiSessionPolicyTest {
         DeviceCredentialOperationLock.onExplicitNotificationConsentPersisted()
         assertFalse(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
         assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
-        DeviceCredentialOperationLock.onExplicitHealthConsentPersisted()
+        DeviceCredentialOperationLock.onExplicitHealthConsentPersisted(healthConsentRequest)
         assertFalse(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
     }
 
@@ -71,7 +72,10 @@ class DeviceApiSessionPolicyTest {
         assertTrue(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
         assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
         DeviceCredentialOperationLock.onExplicitNotificationConsentPersisted()
-        DeviceCredentialOperationLock.onExplicitHealthConsentPersisted()
+        val staleHealthConsentRequest = DeviceCredentialOperationLock.beginHealthConsentRequest {}
+        DeviceCredentialOperationLock.onNewEnrollmentStarted()
+        DeviceCredentialOperationLock.onExplicitHealthConsentPersisted(staleHealthConsentRequest)
+        assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
     }
 
     @Test fun rateLimitedRefreshPreservesUnconsumedCredentials() {
