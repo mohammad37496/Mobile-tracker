@@ -41,6 +41,17 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(liaraGuide, /liara db list --output json` فقط دیتابیس PostgreSQL با نام `theglobalinformationnetwork`/);
   assert.match(liaraGuide, /هیچ Liara App\/DB جداگانه‌ای برای staging تأیید نشده است/);
   assert.match(liaraGuide, /هیچ دادهٔ واقعی کارمند وارد staging نشود/);
+  assert.match(liaraGuide, /mobile-tracker-staging/);
+  assert.match(liaraGuide, /mobile-tracker-staging-db/);
+  assert.match(liaraGuide, /۵۴۸٬۰۰۰ تومان برای ۳۰ روز/);
+  assert.match(liaraGuide, /محل پردازش دقیق و امکان انتخاب یک region یکسان.*تأیید نشده است/);
+  assert.match(liaraGuide, /جدول رسمی قیمت Liara/);
+  assert.match(liaraGuide, /AUTH_JWT_SECRET.*مستقل/);
+  assert.match(liaraGuide, /DEVICE_NOTIFICATION_APPROVED_PACKAGES.*خالی/);
+  assert.match(liaraGuide, /rollback.*App/i);
+  assert.match(liaraGuide, /DB مقصد جدید و جداگانه/);
+  assert.match(liaraGuide, /synthetic account\/deviceها/);
+  assert.match(liaraGuide, /در این مأموریت App\/DB\/bucket ایجاد نشده/);
   assert.match(dockerGuide, /all 18 migration markers/);
   assert.match(parityGuide, /all 18 migration markers/);
   assert.match(serverReadme, /exact Production migration ledger was not queried\/verified/);
