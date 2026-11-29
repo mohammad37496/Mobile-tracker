@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname,resolve } from 'node:path';
 import { getDatabasePool, closeDatabasePool } from '../db/pool.mjs';
+import { isMigrationLedgerCurrent } from '../db/migrate.mjs';
 import { DataRequestRepository } from '../db/data-request-repository.mjs';
 import { createFileUploadIntent, completeFileUpload } from '../core/upload-intents.mjs';
 import { createObjectStorage } from '../storage/s3-object-storage.mjs';
@@ -24,7 +25,7 @@ import { isProductCapability } from '../core/product-scope.mjs';
 import { normalizeDeviceAssetCode } from '../core/device-asset-code.mjs';
 import { publicPrivacyDisclosure } from '../core/public-privacy-disclosure.mjs';
 import { sealPushToken, createFirebasePushSender } from '../core/firebase-push.mjs';
-import { WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from '../worker/schema-readiness.mjs';
+import { WORKER_SCHEMA_REQUIRED_RELATIONS } from '../worker/schema-readiness.mjs';
 
 const defaultRepo=new DataRequestRepository();
 const sourceWebRoot=resolve(dirname(fileURLToPath(import.meta.url)),'../../web');
@@ -77,9 +78,6 @@ const DATABASE_CONNECTION_CODES = new Set(['ECONNREFUSED','ECONNRESET','ETIMEDOU
 export const API_SCHEMA_REQUIRED_RELATIONS = Object.freeze([...WORKER_SCHEMA_REQUIRED_RELATIONS, 'devicecontrol.device_push_tokens']);
 const requiredSchemaRelationChecks = API_SCHEMA_REQUIRED_RELATIONS
   .map((relation) => `to_regclass('${relation}') IS NOT NULL`)
-  .join('\n          AND ');
-const requiredSchemaMigrationChecks = WORKER_SCHEMA_REQUIRED_MIGRATIONS
-  .map((version) => `EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='${version}')`)
   .join('\n          AND ');
 const safeDatabaseErrorLabel = (error) => {
   const name = typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : 'Error';
@@ -251,9 +249,9 @@ return createServer(async(req,res)=>{
         const readinessPool=repo?.pool??getDatabasePool();
         const migrationTable=await readinessPool.query("SELECT to_regclass('devicecontrol.schema_migrations') IS NOT NULL AS migration_table_exists");
         if(!migrationTable.rows[0]?.migration_table_exists)return json(res,503,{status:'not_ready',error:'schema_migrations_pending'});
+        if(!await isMigrationLedgerCurrent(readinessPool))return json(res,503,{status:'not_ready',error:'schema_migrations_pending'});
         const readiness=await readinessPool.query(`SELECT
           ${requiredSchemaRelationChecks}
-          AND ${requiredSchemaMigrationChecks}
           AND to_regclass('devicecontrol.rate_limit_buckets_expiry_idx') IS NOT NULL
           AND to_regclass('devicecontrol.upload_intents_expiry_idx') IS NOT NULL
           AND to_regclass('devicecontrol.user_files_upload_url_expiry_idx') IS NOT NULL

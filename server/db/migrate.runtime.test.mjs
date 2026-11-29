@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
-import { runMigrations } from './migrate.mjs';
+import { getMigrationManifest, isMigrationLedgerCurrent, runMigrations } from './migrate.mjs';
 
 class PGliteMigrationPool {
   constructor(database, beforeQuery = () => {}) {
@@ -26,6 +26,10 @@ class PGliteMigrationPool {
       },
       release() {},
     };
+  }
+  async query(sql, params = []) {
+    const result = await this.database.query(sql, params);
+    return { rows: result.rows, rowCount: result.rowCount ?? result.rows.length };
   }
   async end() {}
 }
@@ -84,6 +88,30 @@ test('checksum drift fails closed before applying later migrations', async (t) =
   assert.equal(later.rows[0].relation, null);
   const ledger = await state.database.query('SELECT count(*)::int AS count FROM devicecontrol.schema_migrations');
   assert.equal(ledger.rows[0].count, 1);
+});
+
+test('readiness requires an exact migration version and checksum match with no extra ledger entries', async (t) => {
+  const state = await fixture(t, {
+    '0001_existing.sql': 'BEGIN; CREATE TABLE devicecontrol.existing(value text); COMMIT;',
+    '0002_next.sql': 'BEGIN; ALTER TABLE devicecontrol.existing ADD COLUMN next_value text; COMMIT;',
+  });
+  await runMigrations(state);
+  const manifest = await getMigrationManifest(state.directory);
+  assert.equal(await isMigrationLedgerCurrent(state.pool, manifest), true);
+
+  await state.database.query("UPDATE devicecontrol.schema_migrations SET checksum=repeat('0',64) WHERE version='0001_existing.sql'");
+  assert.equal(await isMigrationLedgerCurrent(state.pool, manifest), false, 'checksum drift must keep readiness false');
+
+  await state.database.query("UPDATE devicecontrol.schema_migrations SET checksum=$1 WHERE version='0001_existing.sql'", [manifest[0].checksum]);
+  await state.database.query("INSERT INTO devicecontrol.schema_migrations(version,checksum) VALUES('9999_unknown.sql',repeat('0',64))");
+  assert.equal(await isMigrationLedgerCurrent(state.pool, manifest), false, 'an extra ledger version must keep readiness false');
+});
+
+test('migration runner rejects unknown ledger versions instead of reporting migrations current', async (t) => {
+  const state = await fixture(t, { '0001_existing.sql': 'BEGIN; CREATE TABLE devicecontrol.existing(value text); COMMIT;' });
+  await runMigrations(state);
+  await state.database.query("INSERT INTO devicecontrol.schema_migrations(version,checksum) VALUES('9999_unknown.sql',repeat('0',64))");
+  await assert.rejects(runMigrations(state), /Unknown applied migration in ledger: 9999_unknown\.sql/);
 });
 
 test('runner recovers when SQL commits but ledger insertion fails', async (t) => {

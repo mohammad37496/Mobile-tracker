@@ -7,6 +7,7 @@ import { waitForWorkerDelay } from './data-request-worker.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { isWorkerSchemaReady, processOneDataRequest } from './data-request-worker.mjs';
 import { checkWorkerReadiness, WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from './schema-readiness.mjs';
+import { getMigrationManifest } from '../db/migrate.mjs';
 
 const dataRequestRepositorySource = await readFile(new URL('../db/data-request-repository.mjs', import.meta.url), 'utf8');
 const migrationRunnerSource = await readFile(new URL('../db/migrate.mjs', import.meta.url), 'utf8');
@@ -16,6 +17,7 @@ const notificationMetadataApprovalMigrationSource = await readFile(new URL('../d
 const migrationFiles = (await readdir(new URL('../db/migrations/', import.meta.url)))
   .filter((name) => /^\d+_[a-z0-9_-]+\.sql$/i.test(name))
   .sort();
+const migrationManifest = await getMigrationManifest();
 
 test('worker SIGTERM aborts long schema/database retry sleeps so cleanup can run before supervisor timeout', async () => {
   const controller = new AbortController();
@@ -79,18 +81,26 @@ test('real worker child process handles SIGTERM during database retry sleep and 
   assert.match(stderr, /Worker database check failed/);
 });
 
-function repositoryWithSchema({ missingRelation = null, missingMigration = null } = {}) {
+function repositoryWithSchema({ missingRelation = null, missingMigration = null, checksumMismatch = null } = {}) {
   const queries = [];
-  const tables = Object.fromEntries(WORKER_SCHEMA_REQUIRED_RELATIONS.map((relation) => [relation.split('.').at(-1), relation.split('.').at(-1) !== missingRelation]));
+  const tables = Object.fromEntries([
+    ...WORKER_SCHEMA_REQUIRED_RELATIONS.map((relation) => [relation.split('.').at(-1), relation.split('.').at(-1) !== missingRelation]),
+    ['asset_code', true],
+  ]);
+  const ledgerRows = migrationManifest.filter((migration) => migration.version !== missingMigration).map((migration) => ({
+    version:migration.version,
+    checksum:migration.version===checksumMismatch?'0'.repeat(64):migration.checksum,
+  }));
   return {
     queries,
+    ledgerRows,
     pool: {
       async query(sql) {
         queries.push(sql);
         if (queries.length === 1) {
           return { rows: [tables] };
         }
-        return { rows: [{ latest_migration_applied: !missingMigration || !sql.includes(`version='${missingMigration}'`) }] };
+        return { rows: ledgerRows };
       },
     },
   };
@@ -150,19 +160,24 @@ test('worker stays paused when each required migration marker is individually mi
     const repository = repositoryWithSchema({ missingMigration: migration });
     assert.equal(await isWorkerSchemaReady(repository), false, `readiness must fail when ${migration} is missing`);
     assert.equal(repository.queries.length, 2);
-    for (const requiredMigration of WORKER_SCHEMA_REQUIRED_MIGRATIONS) {
-      assert.ok(repository.queries[1].includes(`version='${requiredMigration}'`), `readiness must check ${requiredMigration}`);
-    }
+    assert.match(repository.queries[1], /SELECT version, checksum FROM devicecontrol\.schema_migrations ORDER BY version/);
+    assert.ok(!repository.ledgerRows.some((row) => row.version === migration));
   }
 });
 
-test('worker becomes ready only after every required migration marker is recorded', async () => {
+test('worker stays paused when an applied migration checksum differs from the checked-in source', async () => {
+  const repository = repositoryWithSchema({ checksumMismatch:WORKER_SCHEMA_REQUIRED_MIGRATIONS[0] });
+  assert.equal(await isWorkerSchemaReady(repository), false);
+  assert.equal(repository.queries.length, 2);
+});
+
+test('worker becomes ready only when the exact migration ledger matches source versions and checksums', async () => {
   const repository = repositoryWithSchema();
   assert.equal(await isWorkerSchemaReady(repository), true);
   assert.equal(repository.queries.length, 2);
-  for (const migration of WORKER_SCHEMA_REQUIRED_MIGRATIONS) assert.ok(repository.queries[1].includes(`version='${migration}'`));
-  assert.match(repository.queries[1], /account_member_credentials/);
-  assert.match(repository.queries[1], /asset_code/);
+  assert.match(repository.queries[0], /account_member_credentials/);
+  assert.match(repository.queries[0], /asset_code/);
+  assert.match(repository.queries[1], /SELECT version, checksum FROM devicecontrol\.schema_migrations ORDER BY version/);
 });
 
 test('split-worker readiness reports pending schema and database errors instead of a false 200', async () => {

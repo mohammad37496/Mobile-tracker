@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWorkerHealthServer } from './worker-health-server.mjs';
 import { WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from './schema-readiness.mjs';
+import { getMigrationManifest } from '../db/migrate.mjs';
+
+const migrationManifest=await getMigrationManifest();
 
 async function withHealthServer(t, repository) {
   const server = createWorkerHealthServer(repository);
@@ -14,22 +17,27 @@ async function withHealthServer(t, repository) {
   return `http://127.0.0.1:${address.port}`;
 }
 
-function readyRepository({ missingRelation = null, databaseError = false, missingMigration = null } = {}) {
+function readyRepository({ missingRelation = null, databaseError = false, missingMigration = null, checksumMismatch = null } = {}) {
   let queryCount = 0;
   let missing = missingRelation;
   let missingVersion = missingMigration;
+  let mismatchedVersion = checksumMismatch;
   return {
     setMissingRelation(relation) { missing = relation; queryCount = 0; },
     setMissingMigration(version) { missingVersion = version; queryCount = 0; },
+    setChecksumMismatch(version) { mismatchedVersion = version; queryCount = 0; },
     pool: {
       async query(sql) {
         queryCount += 1;
         if (databaseError) throw new Error('database connection detail must not be exposed');
-        if (queryCount === 1) return { rows: [Object.fromEntries(WORKER_SCHEMA_REQUIRED_RELATIONS.map((relation) => {
+        if (queryCount === 1) return { rows: [{...Object.fromEntries(WORKER_SCHEMA_REQUIRED_RELATIONS.map((relation) => {
           const name = relation.split('.').at(-1);
           return [name, name !== missing];
-        }))] };
-        return { rows: [{ latest_migration_applied: !missingVersion || !sql.includes(`version='${missingVersion}'`) }] };
+        })),asset_code:true}] };
+        return { rows: migrationManifest.filter(({version})=>version!==missingVersion).map((migration)=>({
+          version:migration.version,
+          checksum:migration.version===mismatchedVersion?'0'.repeat(64):migration.checksum,
+        })) };
       },
     },
   };
@@ -68,6 +76,14 @@ test('HTTP /readyz returns 503 when each required migration marker is individual
   }
 });
 
+test('HTTP /readyz returns 503 when an applied migration checksum differs from the checked-in source', async (t) => {
+  const repository=readyRepository({checksumMismatch:WORKER_SCHEMA_REQUIRED_MIGRATIONS[0]});
+  const baseUrl=await withHealthServer(t,repository);
+  const response=await fetch(`${baseUrl}/readyz`);
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{status:'not_ready',error:'schema_migrations_pending'});
+});
+
 test('worker readiness returns 503 with a safe error when the database is unavailable', async (t) => {
   const baseUrl = await withHealthServer(t, readyRepository({ databaseError: true }));
   const response = await fetch(`${baseUrl}/readyz`);
@@ -77,7 +93,7 @@ test('worker readiness returns 503 with a safe error when the database is unavai
   assert.equal(body.includes('database connection detail'), false);
 });
 
-test('worker readiness returns 200 only when all required relations and migration markers exist', async (t) => {
+test('worker readiness returns 200 only when all required relations and migration checksums match source', async (t) => {
   const baseUrl = await withHealthServer(t, readyRepository());
   const response = await fetch(`${baseUrl}/readyz`);
   assert.equal(response.status, 200);
