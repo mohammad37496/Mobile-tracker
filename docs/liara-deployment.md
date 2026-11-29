@@ -79,7 +79,7 @@ npm.cmd run auth:hash-owner-password
 
 ## migration دیتابیس
 
-پیش از migration زنده، از دیتابیس نسخه پشتیبان provider-native بگیرید و موفقیت/زمان آن را در Liara Console تأیید کنید. وضعیت read-only فعلی دیتابیس تولیدی: ۱۳ migration تا `0013_fcm_device_tokens.sql` ثبت شده و 0014، 0015 و 0016 باقی مانده‌اند. در این نشست backup موجودی پیدا نشد و دستور CLI ساخت backup به‌دلیل private-only بودن endpoint از workstation قابل اجرا نبود؛ برای این کار دسترسی عمومی دیتابیس را باز نکنید.
+پیش از هر migration زنده، backup provider-native بسازید و قابلیت بازیابی آن را با restore واقعی به یک مقصد جداگانه اثبات کنید. آخرین بررسی read-only در 2026-11-29: `/healthz=200`، `/readyz=503` با `schema_migrations_pending`، نسخهٔ privacy notice در runtime برابر v2 درحالی‌که source نسخهٔ v3 را لازم می‌داند، و `liara db backup list -n theglobalinformationnetwork --output json` برابر `[]` بود. **ledger دقیق migrationهای Production از این بررسی تأیید نشده است**؛ ادعای «۱۳ migration ثبت‌شده» یا باقی‌ماندن دقیق 0014–0016 معتبر/تأییدشده نیست. سورس فعلی ۱۸ migration تا `0018_notification_metadata_approval_policy.sql` دارد. راهنمای CLI فرمان‌های create/list/download را نشان می‌دهد؛ در این مأموریت backup ایجاد یا دانلود نشد و restore proof نیز انجام نشده است. برای این کار دسترسی عمومی دیتابیس را باز نکنید.
 
 ```powershell
 cd 'D:\hirmand\my mobile tracker\server'
@@ -88,11 +88,17 @@ npm.cmd run db:check
 npm.cmd run db:migrate
 ```
 
-اگر endpoint دیتابیس فقط در شبکه خصوصی Liara قابل دسترسی است، این فرمان‌ها باید از یک محیط داخل همان شبکه اجرا شوند. migration به‌صورت خودکار هنگام شروع برنامه اجرا نمی‌شود. در وضعیت فعلی، تصویر مستقر قدیمی است و migrationهای 0014–0016 را در خود ندارد؛ بنابراین ابتدا تصویر جدید را با Dockerfile فعلی deploy کنید و سپس migration را از shell همان App اجرا کنید.
+اگر endpoint دیتابیس فقط در شبکه خصوصی Liara قابل دسترسی است، این فرمان‌ها باید از یک محیط داخل همان شبکه اجرا شوند. migration به‌صورت خودکار هنگام شروع برنامه اجرا نمی‌شود. وضعیت فعلی runtime با source یکسان/به‌روز فرض نشود: privacy notice v2 در برابر v3 موردنیاز source و `/readyz=503 schema_migrations_pending` نشان می‌دهد Production آماده نیست؛ اما SHA تصویر مستقر و ledger دقیق migrationها در این بررسی خوانده نشده‌اند. تا زمان backup قابل‌بازیابی، restore proof، disclosure واقعی و تأیید owner هیچ deploy یا migration انجام ندهید.
 
 ## استقرار Docker
 
 در محیط محلی فعلی Docker CLI/Engine در دسترس نیست؛ بنابراین build محلی image انجام نشده است. پیکربندی و build context با آزمون `server/test/docker-context.test.mjs` و بررسی ایستای Dockerfile اعتبارسنجی می‌شوند، اما این جایگزین image build واقعی نیست. از remote build در Liara برای دور زدن این محدودیت استفاده نکنید: تا وقتی backup معتبر PostgreSQL به‌صورت provider-native در Liara Console تأیید نشده، deploy و migration production ممنوع است. برای build محلی پس از نصب Docker Engine، راهنمای [Docker](./docker-deployment.md) را ببینید.
+
+## محیط staging
+
+تا آخرین بررسی 2026-11-29، **هیچ Liara App/DB جداگانه‌ای برای staging تأیید نشده است**؛ دامنهٔ `mobile-tracker.liara.run` محیط Production شناخته‌شده است و نباید staging فرض شود. قبل از ساخت staging، owner باید نام App، دیتابیس مستقل، دامنه و بودجه را تأیید کند. staging نباید به دیتابیس، secretها یا Object Storage تولیدی متصل شود. تمام آزمون‌های staging فقط با حساب‌ها و دستگاه‌های synthetic انجام شوند؛ **هیچ دادهٔ واقعی کارمند وارد staging نشود**. Firebase/FCM تا تحویل پیکربندی معتبر محلی غیرفعال می‌ماند و allowlist فرادادهٔ اعلان خالی است.
+
+گیت‌های staging: build واقعی Docker، deploy به App مستقل، migration فقط روی دیتابیس staging، `/healthz=200`، `/readyz=200`، privacy notice v3، ورود owner/admin/reader مصنوعی، ثبت حداقل ده دستگاه synthetic، آزمون consent revoke/regrant و تأیید عدم انتقال داده به Production. موفقیت staging به‌تنهایی مجوز Production نیست.
 
 پس از اتصال App به source حاوی همین workspace و تعیین Dockerfile زیر، از ریشه پروژه deploy کنید:
 
