@@ -24,12 +24,13 @@ test('deployment documentation reflects the checked-in migrations and verified L
 
   const deploymentDocs = [implementationStatus, liaraGuide, dockerGuide, parityGuide, serverReadme].join('\n');
   assert.doesNotMatch(deploymentDocs, /Production remains at 0013|13 migrations are recorded|all 16 migration markers|0014[–-]0016 remain pending/i);
-  assert.match(implementationStatus, /4cc828cf401d330cace52820c7cd2c27dd6a203e/);
-  assert.match(implementationStatus, /PRs #10–#21 are merged/);
+  assert.match(implementationStatus, /2213efb3006b5d051a3957aeafe98c39834fdd31/);
+  assert.match(implementationStatus, /PRs #10–#23 are merged/);
   assert.match(liaraGuide, /\/readyz=503.*schema_migrations_pending/);
   assert.match(liaraGuide, /Backup inventory برابر `\[\]`/i);
   assert.match(liaraGuide, /۱۳ migration از 0001 تا 0013 ثبت شده‌اند/);
   assert.match(liaraGuide, /0014 تا 0018 ثبت نشده‌اند/);
+  assert.match(liaraGuide, /checksum/);
   assert.match(liaraGuide, /فرمان `liara db restore` در CLI نصب‌شده وجود ندارد/);
   assert.match(liaraGuide, /docs\.liara\.ir\/dbaas\/restore-using-console/);
   assert.match(liaraGuide, /دیتابیس جدید مقصد/);
@@ -48,8 +49,9 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(liaraGuide, /DB مقصد جدید و جداگانه/);
   assert.match(liaraGuide, /synthetic account\/deviceها/);
   assert.match(liaraGuide, /در این مأموریت App\/DB\/bucket ایجاد نشده/);
-  assert.match(dockerGuide, /all 18 migration markers/);
-  assert.match(parityGuide, /all 18 migration markers/);
+  assert.match(dockerGuide, /same exact 18-entry version\/checksum manifest/);
+  assert.match(dockerGuide, /exact ordered source migration version\/SHA-256 ledger/);
+  assert.match(parityGuide, /exact ordered version\/SHA-256 ledger for all 18 migrations/);
   assert.match(serverReadme, /Production ledger query confirmed 0001–0013 applied/);
   assert.match(serverReadme, /`liara db restore --help` returns “Command db:restore not found”/);
   assert.match(serverReadme, /docs\.liara\.ir\/dbaas\/restore-using-console/);
