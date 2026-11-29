@@ -1,3 +1,5 @@
+import { isMigrationLedgerCurrent } from '../db/migrate.mjs';
+
 export const WORKER_SCHEMA_REQUIRED_RELATIONS = Object.freeze([
   'devicecontrol.schema_migrations',
   'devicecontrol.account_members',
@@ -50,18 +52,12 @@ export const WORKER_SCHEMA_REQUIRED_MIGRATIONS = Object.freeze([
 export async function isWorkerSchemaReady(repository) {
   const tableChecks = WORKER_SCHEMA_REQUIRED_RELATIONS
     .map((relation) => `to_regclass('${relation}') IS NOT NULL AS "${relation.split('.').at(-1)}"`)
+    .concat("EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='devicecontrol' AND table_name='devices' AND column_name='asset_code') AS asset_code")
     .join(', ');
   const tables = await repository.pool.query(`SELECT ${tableChecks}`);
   const tableState = tables.rows[0];
-  if (!tableState || WORKER_SCHEMA_REQUIRED_RELATIONS.some((relation) => tableState[relation.split('.').at(-1)] !== true)) return false;
-  const migrationChecks = WORKER_SCHEMA_REQUIRED_MIGRATIONS
-    .map((version) => `EXISTS(SELECT 1 FROM devicecontrol.schema_migrations WHERE version='${version}')`)
-    .join(' AND ');
-  const latest = await repository.pool.query(`SELECT ${migrationChecks}
-    AND to_regclass('devicecontrol.account_member_credentials') IS NOT NULL
-    AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='devicecontrol' AND table_name='devices' AND column_name='asset_code')
-    AS latest_migration_applied`);
-  return latest.rows[0]?.latest_migration_applied === true;
+  if (!tableState || tableState.asset_code !== true || WORKER_SCHEMA_REQUIRED_RELATIONS.some((relation) => tableState[relation.split('.').at(-1)] !== true)) return false;
+  return isMigrationLedgerCurrent(repository.pool);
 }
 
 export async function checkWorkerReadiness(repository) {

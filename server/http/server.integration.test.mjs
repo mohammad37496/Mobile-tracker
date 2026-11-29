@@ -8,6 +8,7 @@ import { DataRequestRepository } from '../db/data-request-repository.mjs';
 import { issueDeviceCredentials } from '../core/device-credentials.mjs';
 import { hashOwnerPassword } from './owner-password-auth.mjs';
 import { openPushToken } from '../core/firebase-push.mjs';
+import { getMigrationManifest } from '../db/migrate.mjs';
 
 class EmbeddedPostgresPool {
   constructor(database) { this.database = database; }
@@ -87,8 +88,8 @@ test('HTTP owner data-request API authenticates against PostgreSQL and atomicall
   await database.exec(await readFile(new URL('../db/migrations/0016_account_member_credentials.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0017_device_asset_codes.sql', import.meta.url), 'utf8'));
   await database.exec(await readFile(new URL('../db/migrations/0018_notification_metadata_approval_policy.sql', import.meta.url), 'utf8'));
-  for(const version of ['0001_devicecontrol_schema.sql','0002_durable_data_requests.sql','0003_validate_relations_and_queue_state.sql','0004_account_deletion_lock.sql','0005_device_android_version.sql','0006_rate_limit_expiry_index.sql','0007_privacy_retention_indexes.sql','0008_device_health_retention.sql','0009_account_collection_pause.sql','0010_upload_pause_generation_and_file_expiry.sql','0011_device_snapshot_metadata.sql','0012_device_sync_controls.sql','0013_fcm_device_tokens.sql','0014_notification_metadata_lifecycle.sql','0015_device_privacy_notice_receipts.sql','0016_account_member_credentials.sql','0017_device_asset_codes.sql','0018_notification_metadata_approval_policy.sql']){
-    await database.query('INSERT INTO devicecontrol.schema_migrations(version,checksum) VALUES($1,$2) ON CONFLICT(version) DO NOTHING',[version,'0'.repeat(64)]);
+  for(const {version,checksum} of await getMigrationManifest()){
+    await database.query('INSERT INTO devicecontrol.schema_migrations(version,checksum) VALUES($1,$2) ON CONFLICT(version) DO NOTHING',[version,checksum]);
   }
   const accountId = randomUUID();
   await database.query('INSERT INTO devicecontrol.accounts(id,name) VALUES($1,$2)', [accountId, 'API integration']);

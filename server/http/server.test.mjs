@@ -5,6 +5,10 @@ import { API_SCHEMA_REQUIRED_RELATIONS, createApiServer, policyHttpStatus, shutd
 import { PolicyError } from '../core/capability-policy.mjs';
 import { hashOwnerPassword, issueOwnerSession } from './owner-password-auth.mjs';
 import { WORKER_SCHEMA_REQUIRED_RELATIONS, WORKER_SCHEMA_REQUIRED_MIGRATIONS } from '../worker/schema-readiness.mjs';
+import { getMigrationManifest } from '../db/migrate.mjs';
+
+const readinessMigrationManifest=await getMigrationManifest();
+const readinessMigrationRows=readinessMigrationManifest.map(({version,checksum})=>({version,checksum}));
 
 test('OpenAPI documents current device, heartbeat and browser-session responses and cookie issuer', async () => {
   const contract = (await readFile(new URL('../../contracts/openapi.yaml', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
@@ -127,6 +131,7 @@ test('readiness classifies an incomplete PostgreSQL schema as migrations pending
   const repository={pool:{query:async()=>{
     calls++;
     if(calls===1)return {rows:[{migration_table_exists:true}]};
+    if(calls===2)return {rows:readinessMigrationRows};
     throw Object.assign(new Error('missing relation'),{code:'42P01'});
   }}};
   const server=createApiServer({repository});
@@ -142,7 +147,9 @@ test('readiness rejects an obsolete privacy notice version even when schema and 
   const repository={
     pool:{query:async(sql)=>sql.includes('migration_table_exists')
       ?{rows:[{migration_table_exists:true}]}
-      :{rows:[{schema_ready:true}]}},
+      :sql.includes('SELECT version, checksum FROM devicecontrol.schema_migrations')
+        ?{rows:readinessMigrationRows}
+        :{rows:[{schema_ready:true}]}},
     isActiveAccountMember:async()=>true,
   };
   const env={
@@ -164,7 +171,7 @@ test('readiness rejects an obsolete privacy notice version even when schema and 
     assert.deepEqual(await response.json(),{status:'not_ready',error:'privacy_notice_version_unsupported'});
   }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
-test('API readiness fails closed for each API-required relation and each required migration marker',async()=>{
+test('API readiness fails closed for each API-required relation, missing migration version and checksum drift',async()=>{
   assert.equal(WORKER_SCHEMA_REQUIRED_RELATIONS.length,25);
   assert.equal(new Set(WORKER_SCHEMA_REQUIRED_RELATIONS).size,25);
   assert.equal(API_SCHEMA_REQUIRED_RELATIONS.length,26);
@@ -173,15 +180,18 @@ test('API readiness fails closed for each API-required relation and each require
   const missingChecks=[
     ...API_SCHEMA_REQUIRED_RELATIONS.map((relation)=>({label:relation,sql:`to_regclass('${relation}') IS NOT NULL`})),
     {label:'devicecontrol.devices.asset_code',sql:"table_schema='devicecontrol' AND table_name='devices' AND column_name='asset_code'"},
-    ...WORKER_SCHEMA_REQUIRED_MIGRATIONS
-      .map((version)=>({label:`migration ${version}`,sql:`version='${version}'` })),
   ];
   let missingCheck=null;
+  let missingMigration=null;
+  let checksumMismatch=false;
   let queryCount=0;
   const repository={pool:{query:async(sql)=>{
     queryCount+=1;
     if(queryCount===1)return {rows:[{migration_table_exists:true}]};
-    assert.ok(missingChecks.every(({sql:check})=>sql.includes(check)), 'API readiness SQL must cover the exact API relation inventory and migration ledger markers');
+    if(sql.includes('SELECT version, checksum FROM devicecontrol.schema_migrations'))return {rows:readinessMigrationRows
+      .filter((row)=>row.version!==missingMigration)
+      .map((row)=>checksumMismatch&&row.version===WORKER_SCHEMA_REQUIRED_MIGRATIONS[0]?{...row,checksum:'0'.repeat(64)}:row)};
+    assert.ok(missingChecks.every(({sql:check})=>sql.includes(check)), 'API readiness SQL must cover the exact API relation inventory and asset-code column');
     return {rows:[{schema_ready:!missingCheck || !sql.includes(missingCheck.sql)}]};
   }}};
   const server=createApiServer({repository});
@@ -190,11 +200,23 @@ test('API readiness fails closed for each API-required relation and each require
     const base=`http://127.0.0.1:${server.address().port}`;
     for(const check of missingChecks){
       missingCheck=check;
+      missingMigration=null;
+      checksumMismatch=false;
       queryCount=0;
       const response=await fetch(base+'/readyz');
       assert.equal(response.status,503,`/readyz must fail when ${check.label} is missing`);
       assert.deepEqual(await response.json(),{status:'not_ready',error:'schema_migrations_pending'});
     }
+    for(const migration of WORKER_SCHEMA_REQUIRED_MIGRATIONS){
+      missingCheck=null;missingMigration=migration;checksumMismatch=false;queryCount=0;
+      const response=await fetch(base+'/readyz');
+      assert.equal(response.status,503,`/readyz must fail when ${migration} is missing from the ledger`);
+      assert.deepEqual(await response.json(),{status:'not_ready',error:'schema_migrations_pending'});
+    }
+    missingCheck=null;missingMigration=null;checksumMismatch=true;queryCount=0;
+    const drift=await fetch(base+'/readyz');
+    assert.equal(drift.status,503,'/readyz must fail when an applied migration checksum differs from source');
+    assert.deepEqual(await drift.json(),{status:'not_ready',error:'schema_migrations_pending'});
   }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
 test('readiness requires valid private owner authentication config and an active configured owner membership',async()=>{
@@ -206,7 +228,12 @@ test('readiness requires valid private owner authentication config and an active
     DEVICE_DATA_REGION:'Iran',DEVICE_BACKUP_RETENTION:'30 days',DEVICE_AUDIT_RETENTION:'90 days'};
   const start=async(env,membershipActive)=>{
     let queryCount=0;
-    const repository={pool:{query:async()=>({rows:[queryCount++===0?{migration_table_exists:true}:{schema_ready:true}]})},isActiveAccountMember:async(input)=>{
+    const repository={pool:{query:async(sql)=>{
+      queryCount++;
+      if(queryCount===1)return {rows:[{migration_table_exists:true}]};
+      if(queryCount===2)return {rows:readinessMigrationRows};
+      return {rows:[{schema_ready:true}]};
+    }},isActiveAccountMember:async(input)=>{
       assert.deepEqual(input,{accountId:env.OWNER_ACCOUNT_ID,userId:env.OWNER_USER_ID,role:'owner'});
       return membershipActive;
     }};
