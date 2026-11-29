@@ -89,10 +89,12 @@ test('keyset pagination preserves PostgreSQL microseconds across device and tele
     ['listLocationSamples', 'id'],
     ['listUserFiles', 'id'],
   ]) {
-    const firstPage = await repository[method]({ accountId, deviceId, limit: 2 });
+    const paginationOptions={accountId,deviceId,limit:2};
+    if(method==='listNotificationMetadata')paginationOptions.approvedPackages=['com.example.visible'];
+    const firstPage = await repository[method](paginationOptions);
     assert.equal(firstPage.items.length, 2, `${method} first page`);
     assert.equal(typeof firstPage.nextCursor, 'string', `${method} next cursor`);
-    const nextPage = await repository[method]({ accountId, deviceId, limit: 2, cursor: firstPage.nextCursor });
+    const nextPage = await repository[method]({...paginationOptions,cursor:firstPage.nextCursor});
     assert.equal(nextPage.items.length, 1, `${method} second page`);
     assert.equal(nextPage.nextCursor, null, `${method} terminal cursor`);
     assert.equal(new Set([...firstPage.items, ...nextPage.items].map((item) => item[key])).size, 3, `${method} no skipped/duplicate rows`);
