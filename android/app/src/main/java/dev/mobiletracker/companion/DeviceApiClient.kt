@@ -133,18 +133,38 @@ internal interface DeviceCredentialStorage {
 internal object DeviceCredentialOperationLock {
     val monitor = Any()
     @Volatile var refreshUncertainInProcess: Boolean = false
-    @Volatile var collectionRevokedInProcess: Boolean = false
+    @Volatile var notificationCollectionRevokedInProcess: Boolean = false
+    @Volatile var healthCollectionRevokedInProcess: Boolean = false
 
     fun onCredentialsPersisted() = synchronized(monitor) {
         refreshUncertainInProcess = false
     }
 
     fun onExplicitNotificationConsentPersisted() = synchronized(monitor) {
-        collectionRevokedInProcess = false
+        notificationCollectionRevokedInProcess = false
+    }
+
+    fun onExplicitHealthConsentPersisted() = synchronized(monitor) {
+        healthCollectionRevokedInProcess = false
+    }
+
+    fun onNotificationCollectionRevocationStarted() = synchronized(monitor) {
+        notificationCollectionRevokedInProcess = true
+    }
+
+    fun onHealthCollectionRevocationStarted() = synchronized(monitor) {
+        healthCollectionRevokedInProcess = true
+    }
+
+    fun onNewEnrollmentStarted() = synchronized(monitor) {
+        // A new credential family is not evidence of fresh consent for either capability.
+        notificationCollectionRevokedInProcess = true
+        healthCollectionRevokedInProcess = true
     }
 
     fun onCollectionRevocationStarted() = synchronized(monitor) {
-        collectionRevokedInProcess = true
+        notificationCollectionRevokedInProcess = true
+        healthCollectionRevokedInProcess = true
     }
 }
 

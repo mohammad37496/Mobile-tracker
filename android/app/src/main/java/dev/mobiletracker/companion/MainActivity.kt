@@ -223,13 +223,15 @@ class MainActivity : Activity() {
             showStatus("هیچ برنامه کاری توسط سازمان بررسی و تأیید نشده است؛ دریافت فراداده اعلان غیرفعال می‌ماند.")
             return
         }
-        val enabled = preferences.getBoolean("notification_feature_enabled", false)
+        val enabled = preferences.getBoolean("notification_feature_enabled", false) &&
+            !DeviceCredentialOperationLock.notificationCollectionRevokedInProcess
         if (enabled) {
             AlertDialog.Builder(this).setTitle("توقف دریافت اعلان‌ها")
                 .setMessage("رضایت این دستگاه لغو می‌شود و صف محلی اعلان‌های ارسال‌نشده پاک خواهد شد. تاریخچه قبلی سرور از پنل مالک قابل حذف است.")
                 .setNegativeButton("بازگشت", null)
                 .setPositiveButton("توقف و لغو رضایت") { _, _ ->
                     val actionAt = Instant.now().toString()
+                    DeviceCredentialOperationLock.onNotificationCollectionRevocationStarted()
                     val credentialsBeforeWithdrawal = runCatching { session?.credentials() }.getOrNull()
                     val withdrawalPersisted = NotificationMetadataCaptureLock.withLock {
                         val withdrawn = NotificationConsentPolicy.afterExplicitWithdrawal()
@@ -275,7 +277,7 @@ class MainActivity : Activity() {
                 .onFailure { showStatus("صفحه تنظیمات دسترسی اعلان در این نسخه اندروید باز نشد؛ از تنظیمات برنامه آن را فعال کنید.") }
         }
         if (preferences.getBoolean("notification_consent_accepted", false) &&
-            !DeviceCredentialOperationLock.collectionRevokedInProcess) {
+            !DeviceCredentialOperationLock.notificationCollectionRevokedInProcess) {
             openSettings(Instant.now().toString())
             return
         }
@@ -286,9 +288,12 @@ class MainActivity : Activity() {
                 val actionAt = Instant.now().toString()
                 val saved = NotificationMetadataCaptureLock.withLock {
                     val committed = preferences.edit().putBoolean("notification_consent_accepted", true)
+                        .putBoolean("notification_feature_enabled", false)
+                        .putBoolean("notification_activation_requested", false)
                         .putBoolean("notification_consent_report_pending", true)
                         .putBoolean("notification_consent_action_enabled", true)
-                        .putString("notification_consent_action_at", actionAt).commit()
+                        .putString("notification_consent_action_at", actionAt)
+                        .putLong("notification_gate_confirmed_at", 0L).commit()
                     if (committed) DeviceCredentialOperationLock.onExplicitNotificationConsentPersisted()
                     committed
                 }
@@ -384,14 +389,14 @@ class MainActivity : Activity() {
         val notificationState = when {
             approvedNotificationPackages.isEmpty() -> "هیچ برنامه کاری توسط سازمان تأیید نشده است؛ جمع‌آوری فراداده اعلان غیرفعال است"
             !NotificationAccessState.isGranted(this) -> getString(R.string.permission_notification_not_granted)
-            !preferences.getBoolean("notification_consent_accepted", false) || !preferences.getBoolean("notification_feature_enabled", false) -> getString(R.string.permission_notification_consent_off)
+            DeviceCredentialOperationLock.notificationCollectionRevokedInProcess || !preferences.getBoolean("notification_consent_accepted", false) || !preferences.getBoolean("notification_feature_enabled", false) -> getString(R.string.permission_notification_consent_off)
             selectedCount == 0 -> getString(R.string.permission_notification_no_apps)
             else -> resources.getQuantityString(R.plurals.permission_notification_apps_selected, selectedCount, selectedCount)
         }
         val healthState = when {
             !deviceProfileActive -> getString(R.string.permission_health_not_connected)
             !ownerGrantEnabled -> getString(R.string.permission_health_owner_grant_off)
-            !preferences.getBoolean("device_health_local_consent_enabled", false) || preferences.getBoolean("device_health_consent_report_pending", false) -> getString(R.string.permission_health_device_consent_off)
+            DeviceCredentialOperationLock.healthCollectionRevokedInProcess || !preferences.getBoolean("device_health_local_consent_enabled", false) || preferences.getBoolean("device_health_consent_report_pending", false) -> getString(R.string.permission_health_device_consent_off)
             accountPaused || paused -> getString(R.string.permission_health_paused)
             else -> getString(R.string.permission_health_enabled)
         }
@@ -446,13 +451,15 @@ class MainActivity : Activity() {
         })
         add(disclosure("سلامت پایه دستگاه", "$healthState\nفقط سازنده، مدل، نسخه سیستم و برنامه، درصد باتری و وضعیت شارژ؛ نیازمند رضایت همین گوشی و مجوز جداگانه مالک.",
             deviceProfileActive && (!paused && !accountPaused || preferences.getBoolean("device_health_local_consent_enabled", false)),
-            preferences.getBoolean("device_health_local_consent_enabled", false) && !preferences.getBoolean("device_health_consent_report_pending", false)) { checked, toggle ->
+            preferences.getBoolean("device_health_local_consent_enabled", false) && !preferences.getBoolean("device_health_consent_report_pending", false) &&
+                !DeviceCredentialOperationLock.healthCollectionRevokedInProcess) { checked, toggle ->
             rendering = true
             healthSwitch.isChecked = checked
             rendering = false
             onHealthConsentChanged(checked, toggle)
         })
-        val notificationEnabled = approvedNotificationPackages.isNotEmpty() && preferences.getBoolean("notification_feature_enabled", false)
+        val notificationEnabled = approvedNotificationPackages.isNotEmpty() && preferences.getBoolean("notification_feature_enabled", false) &&
+            !DeviceCredentialOperationLock.notificationCollectionRevokedInProcess
         add(disclosure("فراداده اعلان برنامه‌های انتخابی", "$notificationState\nفقط شناسه برنامه، دسته‌بندی، زمان، هش شناسه اعلان و وضعیت حذف؛ بدون عنوان، متن، فرستنده، تصویر یا محتوای پیام. نیازمند انتخاب برنامه در همین گوشی، رضایت جداگانه، مجوز Android و تأیید مالک.",
             approvedNotificationPackages.isNotEmpty() && (!accountPaused || notificationEnabled), notificationEnabled) { checked, toggle ->
             // Reuse the established consent, allowlist and Android-settings flow; never bypass its gates.
@@ -497,10 +504,11 @@ class MainActivity : Activity() {
         passwordLoginButton.isEnabled = allowed
         unlinkButton.isEnabled = allowed && store.read() != null
         pauseButton.isEnabled = allowed && !accountPaused
-        syncButton.isEnabled = allowed && !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
+        syncButton.isEnabled = allowed && !DeviceCredentialOperationLock.healthCollectionRevokedInProcess && !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
             preferences.getBoolean("device_health_local_consent_enabled", false) && !preferences.getBoolean("device_health_consent_report_pending", false)
         permissionCenterButton.isEnabled = allowed
-        healthSwitch.isEnabled = allowed && (!paused && !accountPaused || preferences.getBoolean("device_health_local_consent_enabled", false))
+        val locallyEnabled = !DeviceCredentialOperationLock.healthCollectionRevokedInProcess && preferences.getBoolean("device_health_local_consent_enabled", false)
+        healthSwitch.isEnabled = allowed && (!paused && !accountPaused || locallyEnabled)
         val hasApprovedNotificationPackages = !preferences.getStringSet("notification_approved_packages", emptySet()).isNullOrEmpty()
         notificationButton.isEnabled = allowed && hasApprovedNotificationPackages && (!paused && !accountPaused || preferences.getBoolean("notification_feature_enabled", false))
         notificationAppsButton.isEnabled = allowed && hasApprovedNotificationPackages
@@ -697,7 +705,8 @@ class MainActivity : Activity() {
     private fun reconcileNotificationPermission() {
         val consentExpired = invalidateExpiredNotificationConsent()
         val granted = NotificationAccessState.isGranted(this)
-        val enabled = preferences.getBoolean("notification_feature_enabled", false)
+        val enabled = preferences.getBoolean("notification_feature_enabled", false) &&
+            !DeviceCredentialOperationLock.notificationCollectionRevokedInProcess
         if (!granted && enabled) {
             val actionAt = Instant.now().toString()
             NotificationMetadataCaptureLock.withLock {
@@ -714,7 +723,7 @@ class MainActivity : Activity() {
             !preferences.getBoolean("notification_consent_action_enabled", false)) {
             val actionAt = preferences.getString("notification_consent_action_at", null) ?: Instant.now().toString()
             reportNotificationConsent(false, if (granted) "granted" else "denied", actionAt)
-        } else if (granted && preferences.getBoolean("notification_consent_accepted", false) &&
+        } else if (!DeviceCredentialOperationLock.notificationCollectionRevokedInProcess && granted && preferences.getBoolean("notification_consent_accepted", false) &&
             preferences.getBoolean("notification_activation_requested", false) && !enabled) {
             val actionAt = preferences.getString("notification_consent_action_at", null) ?: Instant.now().toString()
             reportNotificationConsent(true, "granted", actionAt)
@@ -729,7 +738,8 @@ class MainActivity : Activity() {
             }
             notificationButton.text = if (consentExpired) "ثبت رضایت تازه" else if (enabled) "توقف و لغو رضایت اعلان‌ها" else if (granted) "فعال‌سازی دریافت اعلان‌های مجاز" else "راه‌اندازی دسترسی اعلان‌ها"
         }
-        permissionNotificationSwitch?.isChecked = preferences.getBoolean("notification_feature_enabled", false)
+        permissionNotificationSwitch?.isChecked = preferences.getBoolean("notification_feature_enabled", false) &&
+            !DeviceCredentialOperationLock.notificationCollectionRevokedInProcess
     }
 
     private fun invalidateExpiredNotificationConsent(): Boolean {
@@ -742,6 +752,7 @@ class MainActivity : Activity() {
         if (!stateExpired && DeviceConsentVersionPolicy.isCurrent(consentVersion, acceptedVersion)) return false
         val expired = NotificationConsentPolicy.afterConsentVersionExpiry()
         val actionAt = Instant.now().toString()
+        DeviceCredentialOperationLock.onNotificationCollectionRevocationStarted()
         val credentialsBeforeWithdrawal = runCatching { session?.credentials() }.getOrNull()
         val persisted = NotificationMetadataCaptureLock.withLock {
             val saved = preferences.edit()
@@ -882,6 +893,7 @@ class MainActivity : Activity() {
                 password = ""
             }
             val response = result.getOrNull()
+            if (response?.status == 201) DeviceCredentialOperationLock.onNewEnrollmentStarted()
             val saved = response?.let { session?.saveDeviceCredentials(it) == true && it.status == 201 } == true
             postToUi {
                 if (saved) {
@@ -1004,6 +1016,7 @@ class MainActivity : Activity() {
                 .show()
         } else {
             val actionAt = Instant.now().toString()
+            DeviceCredentialOperationLock.onHealthCollectionRevocationStarted()
             val credentialsBeforeWithdrawal = runCatching { session?.credentials() }.getOrNull()
             val persisted = preferences.edit().putBoolean("device_health_local_consent_enabled", false)
                 .putBoolean("device_health_consent_report_pending", true)
@@ -1067,6 +1080,7 @@ class MainActivity : Activity() {
                     val localStatePersisted = preferences.edit().putBoolean("device_health_local_consent_enabled", enabled)
                         .putBoolean("device_health_consent_report_pending", false)
                         .putString("device_health_consent_action_at", actionAt).commit()
+                    if (localStatePersisted && enabled) DeviceCredentialOperationLock.onExplicitHealthConsentPersisted()
                     if (!localStatePersisted) {
                         failClosedLocalCollectionSession()
                         renderHealthConsent(false)
@@ -1106,6 +1120,7 @@ class MainActivity : Activity() {
         notificationConsentActionAt: String? = null,
         notificationConsentReportPending: Boolean = false,
     ): Boolean {
+        DeviceCredentialOperationLock.onCollectionRevocationStarted()
         cancelScheduledSync()
         val localSessionRevoked = NotificationMetadataCaptureLock.withLock {
             val editor = preferences.edit()
@@ -1260,7 +1275,7 @@ class MainActivity : Activity() {
                         if (!saved || !queueCleared) failClosedLocalCollectionSession()
                     }
                 }
-                val notificationReady = !paused && !accountPaused && deviceProfileActive &&
+                val notificationReady = !DeviceCredentialOperationLock.notificationCollectionRevokedInProcess && !paused && !accountPaused && deviceProfileActive &&
                     preferences.getBoolean("notification_feature_enabled", false) && NotificationAccessState.isGranted(this) &&
                     notificationState?.optBoolean("ownerGrantEnabled", false) == true &&
                     notificationState.optBoolean("enabled", false) && notificationState.optString("state") == "enabled"
@@ -1275,7 +1290,7 @@ class MainActivity : Activity() {
                     notificationStatus.text = "نسخه رضایت یا اطلاعیه حریم خصوصی اعلان‌ها تغییر کرده است؛ دریافت متوقف شد. برای ادامه باید متن جاری را بپذیرید و رضایت تازه ثبت کنید."
                     notificationButton.text = "ثبت رضایت تازه"
                 }
-                val localHealthConsent = preferences.getBoolean("device_health_local_consent_enabled", false) &&
+                val localHealthConsent = !DeviceCredentialOperationLock.healthCollectionRevokedInProcess && preferences.getBoolean("device_health_local_consent_enabled", false) &&
                     !preferences.getBoolean("device_health_consent_report_pending", false)
                 if (preferences.getBoolean("device_health_consent_report_pending", false)) {
                     val actionAt = preferences.getString("device_health_consent_action_at", null) ?: Instant.now().toString()
@@ -1287,13 +1302,14 @@ class MainActivity : Activity() {
                     updateHealthConsent(false, actionAt)
                 } else if (!deviceConsentEnabled && localHealthConsent) {
                     val actionAt = Instant.now().toString()
+                    DeviceCredentialOperationLock.onHealthCollectionRevocationStarted()
                     preferences.edit().putBoolean("device_health_local_consent_enabled", false)
                         .putBoolean("device_health_consent_report_pending", true)
                         .putString("device_health_consent_action_at", actionAt).commit()
                     updateHealthConsent(false, actionAt)
                 }
                 reconcileNotificationPermission()
-                val healthReady = !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
+                val healthReady = !DeviceCredentialOperationLock.healthCollectionRevokedInProcess && !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
                     preferences.getBoolean("device_health_local_consent_enabled", false) && !preferences.getBoolean("device_health_consent_report_pending", false) && deviceHealthOsPermissionState == "not_required"
                 if (healthReady || notificationReady) {
                     val capabilities = JSONObject(capsBody)
@@ -1320,6 +1336,7 @@ class MainActivity : Activity() {
         syncButton.isEnabled = false
         io.execute {
             val result = runCatching {
+                check(!DeviceCredentialOperationLock.healthCollectionRevokedInProcess) { "consent_gate_closed" }
                 val credentials = session?.credentials() ?: error(if (store.isRefreshUncertain()) "refresh_uncertain" else "device_not_enrolled")
                 check(preferences.getString("privacy_notice_server_version", null) == preferences.getString("privacy_notice_version", null)) { "privacy_notice_required" }
                 val notice = client.readPrivacyNotice(credentials.accessToken)
@@ -1336,7 +1353,7 @@ class MainActivity : Activity() {
                 val capsJson = JSONObject(caps.body)
                 check(capsJson.has("accountPaused")) { "capability_state_unavailable" }
                 check(!capsJson.optBoolean("accountPaused", true)) { "account_collection_paused" }
-                check(preferences.getBoolean("device_health_local_consent_enabled", false) &&
+                check(!DeviceCredentialOperationLock.healthCollectionRevokedInProcess && preferences.getBoolean("device_health_local_consent_enabled", false) &&
                     !preferences.getBoolean("device_health_consent_report_pending", false)) { "consent_gate_closed" }
                 val state = findHealthState(caps.body)
                 val allowed = DeviceHealthSyncPolicy.canTransmit(
@@ -1347,14 +1364,14 @@ class MainActivity : Activity() {
                 // Re-fetch the server gate immediately before reading the battery.
                 check(!preferences.getBoolean("global_paused", true)) { "consent_gate_closed" }
                 check(DeviceCapabilityTransmitGate.allows(client.readCapabilities(credentials.accessToken), "device_health")) { "consent_gate_closed" }
-                check(preferences.getBoolean("device_health_local_consent_enabled", false) &&
+                check(!DeviceCredentialOperationLock.healthCollectionRevokedInProcess && preferences.getBoolean("device_health_local_consent_enabled", false) &&
                     !preferences.getBoolean("device_health_consent_report_pending", false)) { "consent_gate_closed" }
                 val health = DeviceHealthReader.read(this)
-                check(!preferences.getBoolean("global_paused", true) && preferences.getBoolean("device_health_local_consent_enabled", false) &&
+                check(!DeviceCredentialOperationLock.healthCollectionRevokedInProcess && !preferences.getBoolean("global_paused", true) && preferences.getBoolean("device_health_local_consent_enabled", false) &&
                     !preferences.getBoolean("device_health_consent_report_pending", false)) { "consent_gate_closed" }
                 val sequence = preferences.getLong("heartbeat_sequence", 0L) + 1L
                 check(preferences.edit().putLong("heartbeat_sequence", sequence).commit())
-                check(!preferences.getBoolean("global_paused", true) && preferences.getBoolean("device_health_local_consent_enabled", false) &&
+                check(!DeviceCredentialOperationLock.healthCollectionRevokedInProcess && !preferences.getBoolean("global_paused", true) && preferences.getBoolean("device_health_local_consent_enabled", false) &&
                     !preferences.getBoolean("device_health_consent_report_pending", false)) { "consent_gate_closed" }
                 val sent = client.heartbeat(credentials.accessToken, sequence, health.batteryPercent, health.charging, DeviceInfoReader.read(this))
                 check(sent.status == 202) { "heartbeat_rejected" }
@@ -1362,7 +1379,7 @@ class MainActivity : Activity() {
                 "همگام‌سازی سلامت دستگاه با موفقیت انجام شد."
             }
             postToUi {
-                syncButton.isEnabled = !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
+                syncButton.isEnabled = !DeviceCredentialOperationLock.healthCollectionRevokedInProcess && !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
                     preferences.getBoolean("device_health_local_consent_enabled", false) && !preferences.getBoolean("device_health_consent_report_pending", false) && deviceHealthOsPermissionState == "not_required"
                 refreshDeviceStatus()
                 showStatus(result.getOrElse {
@@ -1413,7 +1430,7 @@ class MainActivity : Activity() {
 
     private fun renderHealthConsent(enabled: Boolean) {
         if (!::healthSwitch.isInitialized) return
-        val locallyEnabled = preferences.getBoolean("device_health_local_consent_enabled", false) &&
+        val locallyEnabled = !DeviceCredentialOperationLock.healthCollectionRevokedInProcess && preferences.getBoolean("device_health_local_consent_enabled", false) &&
             !preferences.getBoolean("device_health_consent_report_pending", false)
         rendering = true
         healthSwitch.isChecked = enabled && locallyEnabled
@@ -1424,7 +1441,7 @@ class MainActivity : Activity() {
     private fun updatePauseUi() {
         if (!::pauseButton.isInitialized) return
         pauseButton.text = if (paused) "ادامه همگام‌سازی این دستگاه" else "مکث همگام‌سازی این دستگاه"
-        if (::syncButton.isInitialized) syncButton.isEnabled = !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
+        if (::syncButton.isInitialized) syncButton.isEnabled = !DeviceCredentialOperationLock.healthCollectionRevokedInProcess && !paused && !accountPaused && deviceProfileActive && ownerGrantEnabled && deviceConsentEnabled &&
             preferences.getBoolean("device_health_local_consent_enabled", false) && !preferences.getBoolean("device_health_consent_report_pending", false) && deviceHealthOsPermissionState == "not_required"
         renderHealthConsent(deviceConsentEnabled)
         if (paused) activityStatus.text = "مکث محلی این دستگاه روشن است؛ هیچ داده‌ای خوانده یا ارسال نمی‌شود."

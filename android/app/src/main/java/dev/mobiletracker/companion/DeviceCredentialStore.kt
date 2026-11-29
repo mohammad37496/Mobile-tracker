@@ -76,9 +76,16 @@ internal class DeviceCredentialStore(context: Context) : DeviceCredentialStorage
 
     /** Notification capture must stop after unlink even if a consent-preference write failed. */
     fun hasUsableSession(): Boolean = synchronized(DeviceCredentialOperationLock.monitor) {
-        if (DeviceCredentialOperationLock.collectionRevokedInProcess) return@synchronized false
+        if (DeviceCredentialOperationLock.notificationCollectionRevokedInProcess) return@synchronized false
         DeviceCredentialValidation.canUseForCollection(
-            read(), isRefreshUncertain(), DeviceCredentialOperationLock.collectionRevokedInProcess, java.time.Instant.now(),
+            read(), isRefreshUncertain(), DeviceCredentialOperationLock.notificationCollectionRevokedInProcess, java.time.Instant.now(),
+        )
+    }
+
+    fun hasUsableHealthSession(): Boolean = synchronized(DeviceCredentialOperationLock.monitor) {
+        if (DeviceCredentialOperationLock.healthCollectionRevokedInProcess) return@synchronized false
+        DeviceCredentialValidation.canUseForCollection(
+            read(), isRefreshUncertain(), DeviceCredentialOperationLock.healthCollectionRevokedInProcess, java.time.Instant.now(),
         )
     }
 

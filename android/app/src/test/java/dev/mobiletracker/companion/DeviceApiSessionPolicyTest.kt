@@ -45,13 +45,33 @@ class DeviceApiSessionPolicyTest {
     }
 
     @Test fun credentialPersistenceDoesNotUndoExplicitNotificationRevocation() {
-        DeviceCredentialOperationLock.collectionRevokedInProcess = true
+        DeviceCredentialOperationLock.notificationCollectionRevokedInProcess = false
+        DeviceCredentialOperationLock.healthCollectionRevokedInProcess = false
+        DeviceCredentialOperationLock.onNotificationCollectionRevocationStarted()
+        assertTrue(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
+        assertFalse(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
+        DeviceCredentialOperationLock.onHealthCollectionRevocationStarted()
+        assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
         DeviceCredentialOperationLock.refreshUncertainInProcess = true
         DeviceCredentialOperationLock.onCredentialsPersisted()
-        assertTrue(DeviceCredentialOperationLock.collectionRevokedInProcess)
+        assertTrue(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
+        assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
         assertFalse(DeviceCredentialOperationLock.refreshUncertainInProcess)
         DeviceCredentialOperationLock.onExplicitNotificationConsentPersisted()
-        assertFalse(DeviceCredentialOperationLock.collectionRevokedInProcess)
+        assertFalse(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
+        assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
+        DeviceCredentialOperationLock.onExplicitHealthConsentPersisted()
+        assertFalse(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
+    }
+
+    @Test fun aNewEnrollmentRequiresFreshConsentForBothCollectionCapabilities() {
+        DeviceCredentialOperationLock.notificationCollectionRevokedInProcess = false
+        DeviceCredentialOperationLock.healthCollectionRevokedInProcess = false
+        DeviceCredentialOperationLock.onNewEnrollmentStarted()
+        assertTrue(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
+        assertTrue(DeviceCredentialOperationLock.healthCollectionRevokedInProcess)
+        DeviceCredentialOperationLock.onExplicitNotificationConsentPersisted()
+        DeviceCredentialOperationLock.onExplicitHealthConsentPersisted()
     }
 
     @Test fun rateLimitedRefreshPreservesUnconsumedCredentials() {
