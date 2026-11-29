@@ -13,6 +13,38 @@ import java.util.concurrent.atomic.AtomicReference
 
 class DeviceSessionConcurrencyTest {
     @Test
+    fun notificationRevocationLatchDoesNotWaitForCredentialRefreshLock() {
+        DeviceCredentialOperationLock.notificationCollectionRevokedInProcess = false
+        val monitorHeld = CountDownLatch(1)
+        val releaseMonitor = CountDownLatch(1)
+        val setterReturned = CountDownLatch(1)
+        val holder = Thread {
+            synchronized(DeviceCredentialOperationLock.monitor) {
+                monitorHeld.countDown()
+                check(releaseMonitor.await(3, TimeUnit.SECONDS))
+            }
+        }
+        holder.start()
+        assertTrue("credential monitor was not acquired", monitorHeld.await(2, TimeUnit.SECONDS))
+
+        val revoker = Thread {
+            DeviceCredentialOperationLock.onNotificationCollectionRevocationStarted()
+            setterReturned.countDown()
+        }
+        try {
+            revoker.start()
+            assertTrue("revocation latch must close without waiting for refresh", setterReturned.await(250, TimeUnit.MILLISECONDS))
+            assertTrue(DeviceCredentialOperationLock.notificationCollectionRevokedInProcess)
+        } finally {
+            releaseMonitor.countDown()
+            holder.join(2_000)
+            revoker.join(2_000)
+        }
+        assertFalse("credential monitor holder did not finish", holder.isAlive)
+        assertFalse("revocation setter did not finish", revoker.isAlive)
+    }
+
+    @Test
     fun storedRevocationCredentialsNeverStartsNetworkRefresh() {
         val now = Instant.now()
         val expiredAccess = credentials(

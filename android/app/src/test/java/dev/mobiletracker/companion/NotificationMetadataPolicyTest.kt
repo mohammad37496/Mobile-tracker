@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class NotificationMetadataPolicyTest {
@@ -128,5 +129,46 @@ class NotificationMetadataPolicyTest {
         assertFalse(send.isAlive)
         assertFalse(pause.isAlive)
         assertEquals(listOf("send-start", "send-finish", "pause-clear"), order.toList())
+    }
+
+    @Test fun asyncOutboxMutationReturnsImmediatelyAndRunsAfterInFlightSend() {
+        val sendEntered = CountDownLatch(1)
+        val releaseSend = CountDownLatch(1)
+        val cleanupFinished = CountDownLatch(1)
+        val dispatchReturned = CountDownLatch(1)
+        val order = Collections.synchronizedList(mutableListOf<String>())
+        val executor = Executors.newSingleThreadExecutor()
+        val send = Thread {
+            NotificationMetadataCaptureLock.withLock {
+                order.add("send-start")
+                sendEntered.countDown()
+                check(releaseSend.await(3, TimeUnit.SECONDS))
+                order.add("send-finish")
+            }
+        }
+        send.start()
+        assertTrue("send did not acquire the capture lock", sendEntered.await(2, TimeUnit.SECONDS))
+        val caller = Thread {
+            NotificationMetadataCaptureLock.executeAsync(executor) {
+                order.add("revoke-cleanup")
+                cleanupFinished.countDown()
+            }
+            dispatchReturned.countDown()
+        }
+        try {
+            caller.start()
+            assertTrue("UI-originated dispatch must not wait for the in-flight send", dispatchReturned.await(250, TimeUnit.MILLISECONDS))
+            assertFalse("cleanup must remain serialized behind the in-flight send", cleanupFinished.await(100, TimeUnit.MILLISECONDS))
+            releaseSend.countDown()
+            assertTrue("background cleanup did not run after send completion", cleanupFinished.await(2, TimeUnit.SECONDS))
+        } finally {
+            releaseSend.countDown()
+            executor.shutdownNow()
+            send.join(2_000)
+            caller.join(2_000)
+        }
+        assertFalse("send thread did not finish", send.isAlive)
+        assertFalse("dispatch thread did not finish", caller.isAlive)
+        assertEquals(listOf("send-start", "send-finish", "revoke-cleanup"), order.toList())
     }
 }
