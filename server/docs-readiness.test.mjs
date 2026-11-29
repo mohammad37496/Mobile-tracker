@@ -33,6 +33,9 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(liaraGuide, /۱۳ migration از 0001 تا 0013 ثبت شده‌اند/);
   assert.match(liaraGuide, /0014 تا 0018 ثبت نشده‌اند/);
   assert.match(liaraGuide, /checksum/);
+  assert.match(liaraGuide, /2,050,000 تومان در ماه/);
+  assert.match(liaraGuide, /2,350,000 تومان در ماه/);
+  assert.match(liaraGuide, /2,500 تومان به‌ازای هر GB/);
   assert.match(liaraGuide, /فرمان `liara db restore` در CLI نصب‌شده وجود ندارد/);
   assert.match(liaraGuide, /docs\.liara\.ir\/dbaas\/restore-using-console/);
   assert.match(liaraGuide, /دیتابیس جدید مقصد/);
@@ -42,7 +45,7 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(liaraGuide, /هیچ دادهٔ واقعی کارمند وارد staging نشود/);
   assert.match(liaraGuide, /mobile-tracker-staging/);
   assert.match(liaraGuide, /mobile-tracker-staging-db/);
-  assert.match(liaraGuide, /۵۴۸٬۰۰۰ تومان برای ۳۰ روز/);
+  assert.match(liaraGuide, /2,050,000 تومان در ماه/);
   assert.match(liaraGuide, /محل پردازش دقیق و امکان انتخاب یک region یکسان.*تأیید نشده است/);
   assert.match(liaraGuide, /جدول رسمی قیمت Liara/);
   assert.match(liaraGuide, /AUTH_JWT_SECRET.*مستقل/);
