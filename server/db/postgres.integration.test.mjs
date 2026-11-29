@@ -691,6 +691,15 @@ test('real PostgreSQL capability state revokes device consent with owner grant a
     occurredAt:new Date().toISOString(),metadata:{},
   },repository,Date.now(),ids.accountId);
   assert.equal(firstEvent.status,'accepted');
+  const firstHealthSnapshot=await repository.updateDeviceHeartbeat({
+    accountId:ids.accountId,deviceId:ids.deviceId,
+    health:{requestId:randomUUID(),sequence:1,observedAt:new Date().toISOString(),batteryPercent:42,charging:false},
+    receivedAt:new Date().toISOString(),requiredOwnerGrantVersion:'owner-grant-v1',
+    requiredDeviceConsentVersion:'device-consent-v1',requiredPrivacyNoticeVersion:'privacy-notice-v3',
+  });
+  assert.equal(firstHealthSnapshot.status,'accepted');
+  assert.equal((await repository.listBatteryHistory({accountId:ids.accountId,deviceId:ids.deviceId})).items[0].batteryPercent,42);
+  assert.equal((await repository.listOwnedDevices({accountId:ids.accountId})).items[0].batteryPercent,42);
   await repository.updateOwnerCapabilityGrant({
     accountId: ids.accountId, deviceId: ids.deviceId, capability: 'device_health',
     update: { enabled: false, expectedVersion: 1, grantVersion: 'owner-grant-v1' }, userId: ids.ownerId,
@@ -699,6 +708,11 @@ test('real PostgreSQL capability state revokes device consent with owner grant a
   assert.equal(state.enabled, false);
   assert.equal(state.deviceConsentEnabled, false);
   assert.equal(state.state, 'revoked');
+  assert.deepEqual((await repository.listBatteryHistory({accountId:ids.accountId,deviceId:ids.deviceId})).items,[],'historical health data is hidden immediately after owner grant revocation');
+  const revokedDevice=(await repository.listOwnedDevices({accountId:ids.accountId})).items.find((item)=>item.id===ids.deviceId);
+  assert.equal(revokedDevice.batteryPercent,null);
+  assert.equal(revokedDevice.charging,null);
+  assert.equal(revokedDevice.batteryObservedAt,null);
   const revokedEvent=await ingestDeviceEvent(ids.deviceId,{
     eventId:randomUUID(),sequence:2,eventType:'sync_succeeded',capability:'device_health',
     occurredAt:new Date().toISOString(),metadata:{},
@@ -706,7 +720,7 @@ test('real PostgreSQL capability state revokes device consent with owner grant a
   assert.equal(revokedEvent.status,'rejected');
   const rejected = await repository.updateDeviceHeartbeat({
     accountId: ids.accountId, deviceId: ids.deviceId,
-    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false },
+    health: { requestId: randomUUID(), sequence: 2, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false },
     receivedAt: new Date().toISOString(),
   });
   assert.equal(rejected.status, 'rejected');
@@ -717,6 +731,7 @@ test('real PostgreSQL capability state revokes device consent with owner grant a
   [state] = await repository.getDeviceCapabilities({ accountId: ids.accountId, deviceId: ids.deviceId });
   assert.equal(state.enabled, false);
   assert.equal(state.state, 'disabled');
+  assert.deepEqual((await repository.listBatteryHistory({accountId:ids.accountId,deviceId:ids.deviceId})).items,[],'re-enabling the owner grant alone cannot restore access without fresh device consent');
   await repository.updateDeviceConsent({
     accountId: ids.accountId, deviceId: ids.deviceId, capability: 'device_health',
     update: { enabled: true, expectedVersion: state.version, consentVersion: 'device-consent-v1', osPermissionState: 'not_required', userActionAt: new Date().toISOString() },
@@ -724,13 +739,14 @@ test('real PostgreSQL capability state revokes device consent with owner grant a
   });
   [state] = await repository.getDeviceCapabilities({ accountId: ids.accountId, deviceId: ids.deviceId });
   assert.equal(state.enabled, true);
+  assert.equal((await repository.listBatteryHistory({accountId:ids.accountId,deviceId:ids.deviceId})).items[0].batteryPercent,42);
   const accepted = await repository.updateDeviceHeartbeat({
     accountId: ids.accountId, deviceId: ids.deviceId,
-    health: { requestId: randomUUID(), sequence: 1, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false },
+    health: { requestId: randomUUID(), sequence: 2, observedAt: new Date().toISOString(), batteryPercent: 50, charging: false },
     receivedAt: new Date().toISOString(),
   });
   assert.equal(accepted.status, 'accepted');
-  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.device_snapshots WHERE device_id=$1', [ids.deviceId])).rows[0].count, 1);
+  assert.equal((await database.query('SELECT count(*)::int AS count FROM devicecontrol.device_snapshots WHERE device_id=$1', [ids.deviceId])).rows[0].count, 2);
 });
 
 test('heartbeat records metadata changes per snapshot, preserves omitted metadata, and limits history to 30 days', async (t) => {
