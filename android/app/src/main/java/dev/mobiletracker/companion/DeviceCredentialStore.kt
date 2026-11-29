@@ -65,8 +65,9 @@ internal class DeviceCredentialStore(context: Context) : DeviceCredentialStorage
             .commit()) {
             "Unable to persist encrypted device credentials"
         }
-        DeviceCredentialOperationLock.refreshUncertainInProcess = false
-        DeviceCredentialOperationLock.collectionRevokedInProcess = false
+        // A successful login/refresh is not a new notification-consent action.
+        // Keep the collection-revoked latch until the user explicitly opts in again.
+        DeviceCredentialOperationLock.onCredentialsPersisted()
     }
 
     override fun isRefreshUncertain(): Boolean = synchronized(DeviceCredentialOperationLock.monitor) {
@@ -93,7 +94,7 @@ internal class DeviceCredentialStore(context: Context) : DeviceCredentialStorage
     override fun clear() = synchronized(DeviceCredentialOperationLock.monitor) {
         // The in-process latch closes the capture gate even if both durable cleanup operations fail.
         // At least one of the preference removal or Keystore key deletion must succeed to protect a restart.
-        DeviceCredentialOperationLock.collectionRevokedInProcess = true
+        DeviceCredentialOperationLock.onCollectionRevocationStarted()
         val preferencesCleared = runCatching {
             check(preferences.edit().remove(CREDENTIALS_KEY).remove(REFRESH_UNCERTAIN_KEY).commit())
         }.isSuccess

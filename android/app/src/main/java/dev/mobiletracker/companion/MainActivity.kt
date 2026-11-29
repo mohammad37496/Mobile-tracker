@@ -274,7 +274,8 @@ class MainActivity : Activity() {
             runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                 .onFailure { showStatus("صفحه تنظیمات دسترسی اعلان در این نسخه اندروید باز نشد؛ از تنظیمات برنامه آن را فعال کنید.") }
         }
-        if (preferences.getBoolean("notification_consent_accepted", false)) {
+        if (preferences.getBoolean("notification_consent_accepted", false) &&
+            !DeviceCredentialOperationLock.collectionRevokedInProcess) {
             openSettings(Instant.now().toString())
             return
         }
@@ -283,10 +284,14 @@ class MainActivity : Activity() {
             .setNegativeButton("انصراف", null)
             .setPositiveButton("می‌پذیرم و ادامه می‌دهم") { _, _ ->
                 val actionAt = Instant.now().toString()
-                val saved = preferences.edit().putBoolean("notification_consent_accepted", true)
-                    .putBoolean("notification_consent_report_pending", true)
-                    .putBoolean("notification_consent_action_enabled", true)
-                    .putString("notification_consent_action_at", actionAt).commit()
+                val saved = NotificationMetadataCaptureLock.withLock {
+                    val committed = preferences.edit().putBoolean("notification_consent_accepted", true)
+                        .putBoolean("notification_consent_report_pending", true)
+                        .putBoolean("notification_consent_action_enabled", true)
+                        .putString("notification_consent_action_at", actionAt).commit()
+                    if (committed) DeviceCredentialOperationLock.onExplicitNotificationConsentPersisted()
+                    committed
+                }
                 if (saved) openSettings(actionAt) else showStatus("ثبت زمان رضایت ممکن نشد؛ دسترسی اعلان فعال نشد.")
             }.show()
     }

@@ -44,6 +44,16 @@ class DeviceApiSessionPolicyTest {
         ))
     }
 
+    @Test fun credentialPersistenceDoesNotUndoExplicitNotificationRevocation() {
+        DeviceCredentialOperationLock.collectionRevokedInProcess = true
+        DeviceCredentialOperationLock.refreshUncertainInProcess = true
+        DeviceCredentialOperationLock.onCredentialsPersisted()
+        assertTrue(DeviceCredentialOperationLock.collectionRevokedInProcess)
+        assertFalse(DeviceCredentialOperationLock.refreshUncertainInProcess)
+        DeviceCredentialOperationLock.onExplicitNotificationConsentPersisted()
+        assertFalse(DeviceCredentialOperationLock.collectionRevokedInProcess)
+    }
+
     @Test fun rateLimitedRefreshPreservesUnconsumedCredentials() {
         assertFalse(DeviceRefreshPolicy.shouldClearCredentials(429))
     }

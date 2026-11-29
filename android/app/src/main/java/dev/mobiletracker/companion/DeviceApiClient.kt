@@ -134,6 +134,18 @@ internal object DeviceCredentialOperationLock {
     val monitor = Any()
     @Volatile var refreshUncertainInProcess: Boolean = false
     @Volatile var collectionRevokedInProcess: Boolean = false
+
+    fun onCredentialsPersisted() = synchronized(monitor) {
+        refreshUncertainInProcess = false
+    }
+
+    fun onExplicitNotificationConsentPersisted() = synchronized(monitor) {
+        collectionRevokedInProcess = false
+    }
+
+    fun onCollectionRevocationStarted() = synchronized(monitor) {
+        collectionRevokedInProcess = true
+    }
 }
 
 /** Rotates credentials atomically and never replays a possibly-consumed refresh token. */
