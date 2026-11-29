@@ -1102,7 +1102,7 @@ class MainActivity : Activity() {
         notificationConsentReportPending: Boolean = false,
     ): Boolean {
         cancelScheduledSync()
-        NotificationMetadataCaptureLock.withLock {
+        val localSessionRevoked = NotificationMetadataCaptureLock.withLock {
             val editor = preferences.edit()
                 .putBoolean("global_paused", true)
                 .putBoolean("notification_account_paused", true)
@@ -1118,6 +1118,7 @@ class MainActivity : Activity() {
             notificationConsentActionAt?.let { editor.putString("notification_consent_action_at", it) }
             editor.apply()
             runCatching { NotificationMetadataStore(this).use { it.clear() } }
+            runCatching { checkNotNull(session).revokeLocal(); true }.getOrDefault(false)
         }
         accountPaused = true
         deviceProfileActive = false
@@ -1125,7 +1126,7 @@ class MainActivity : Activity() {
         deviceConsentEnabled = false
         deviceHealthOsPermissionState = "unknown"
         latestVersion = 0L
-        return runCatching { checkNotNull(session).revokeLocal(); true }.getOrDefault(false)
+        return localSessionRevoked
     }
 
     private fun refreshServerState() {

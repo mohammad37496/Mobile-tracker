@@ -66,6 +66,7 @@ internal class DeviceCredentialStore(context: Context) : DeviceCredentialStorage
             "Unable to persist encrypted device credentials"
         }
         DeviceCredentialOperationLock.refreshUncertainInProcess = false
+        DeviceCredentialOperationLock.collectionRevokedInProcess = false
     }
 
     override fun isRefreshUncertain(): Boolean = synchronized(DeviceCredentialOperationLock.monitor) {
@@ -74,7 +75,10 @@ internal class DeviceCredentialStore(context: Context) : DeviceCredentialStorage
 
     /** Notification capture must stop after unlink even if a consent-preference write failed. */
     fun hasUsableSession(): Boolean = synchronized(DeviceCredentialOperationLock.monitor) {
-        !isRefreshUncertain() && read()?.let { DeviceCredentialValidation.isRefreshable(it, java.time.Instant.now()) } == true
+        if (DeviceCredentialOperationLock.collectionRevokedInProcess) return@synchronized false
+        DeviceCredentialValidation.canUseForCollection(
+            read(), isRefreshUncertain(), DeviceCredentialOperationLock.collectionRevokedInProcess, java.time.Instant.now(),
+        )
     }
 
     override fun markRefreshUncertain() = synchronized(DeviceCredentialOperationLock.monitor) {
@@ -87,10 +91,19 @@ internal class DeviceCredentialStore(context: Context) : DeviceCredentialStorage
     }
 
     override fun clear() = synchronized(DeviceCredentialOperationLock.monitor) {
-        check(preferences.edit().remove(CREDENTIALS_KEY).remove(REFRESH_UNCERTAIN_KEY).commit()) { "Unable to clear device credentials" }
-        DeviceCredentialOperationLock.refreshUncertainInProcess = false
-        val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
-        if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS)
+        // The in-process latch closes the capture gate even if both durable cleanup operations fail.
+        // At least one of the preference removal or Keystore key deletion must succeed to protect a restart.
+        DeviceCredentialOperationLock.collectionRevokedInProcess = true
+        val preferencesCleared = runCatching {
+            check(preferences.edit().remove(CREDENTIALS_KEY).remove(REFRESH_UNCERTAIN_KEY).commit())
+        }.isSuccess
+        val keyDeleted = runCatching {
+            val store = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+            if (store.containsAlias(KEY_ALIAS)) store.deleteEntry(KEY_ALIAS)
+            true
+        }.getOrDefault(false)
+        if (!preferencesCleared && !keyDeleted) throw IllegalStateException("Unable to clear device credentials")
+        if (preferencesCleared) DeviceCredentialOperationLock.refreshUncertainInProcess = false
     }
 
     private fun key(): SecretKey {

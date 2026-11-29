@@ -34,6 +34,16 @@ class DeviceApiSessionPolicyTest {
         assertFalse(DeviceCredentialValidation.isRefreshable(valid.copy(refreshExpiresAt = now.plusSeconds(30).toString()), now))
     }
 
+    @Test fun notificationCollectionRequiresARefreshableSessionAndNoRevocationLatch() {
+        assertTrue(DeviceCredentialValidation.canUseForCollection(valid, false, false, now))
+        assertFalse(DeviceCredentialValidation.canUseForCollection(valid, true, false, now))
+        assertFalse(DeviceCredentialValidation.canUseForCollection(valid, false, true, now))
+        assertFalse(DeviceCredentialValidation.canUseForCollection(null, false, false, now))
+        assertFalse(DeviceCredentialValidation.canUseForCollection(
+            valid.copy(refreshExpiresAt = now.minusSeconds(1).toString()), false, false, now,
+        ))
+    }
+
     @Test fun rateLimitedRefreshPreservesUnconsumedCredentials() {
         assertFalse(DeviceRefreshPolicy.shouldClearCredentials(429))
     }
