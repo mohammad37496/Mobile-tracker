@@ -12,14 +12,15 @@ class NotificationMetadataPolicyTest {
     @Test fun captureRequiresExplicitConsentAccessAndAllowlistedPackage() {
         val allowed = setOf("com.example.workportal")
         val approved = setOf("com.example.workportal")
-        assertTrue(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "sys", true, approved))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, false, true, approved, "sys", true, approved))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, false, approved, "sys", true, approved))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.other", allowed, true, true, approved, "sys", true, approved))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, emptySet(), "sys", true, approved))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, null, true, approved))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "message", true, approved))
-        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "sys", false, approved))
+        assertTrue(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "sys", true, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, false, true, approved, "sys", true, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, false, approved, "sys", true, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.other", allowed, true, true, approved, "sys", true, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, emptySet(), "sys", true, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, null, true, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "message", true, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "sys", false, approved, deviceSessionAvailable = true))
+        assertFalse(NotificationMetadataPolicy.shouldCapture("com.example.workportal", allowed, true, true, approved, "sys", true, approved, deviceSessionAvailable = false))
     }
 
     @Test fun categoryAndLabelAreBoundedMetadataOnly() {

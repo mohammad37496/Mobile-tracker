@@ -72,6 +72,11 @@ internal class DeviceCredentialStore(context: Context) : DeviceCredentialStorage
         DeviceCredentialOperationLock.refreshUncertainInProcess || preferences.getBoolean(REFRESH_UNCERTAIN_KEY, false)
     }
 
+    /** Notification capture must stop after unlink even if a consent-preference write failed. */
+    fun hasUsableSession(): Boolean = synchronized(DeviceCredentialOperationLock.monitor) {
+        !isRefreshUncertain() && read()?.let { DeviceCredentialValidation.isRefreshable(it, java.time.Instant.now()) } == true
+    }
+
     override fun markRefreshUncertain() = synchronized(DeviceCredentialOperationLock.monitor) {
         // Set the process latch first so a failed disk commit still blocks refresh retries until
         // the process exits; the persisted flag carries the fail-closed state across restarts.

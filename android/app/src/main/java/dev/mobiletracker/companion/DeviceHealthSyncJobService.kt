@@ -273,6 +273,7 @@ class DeviceHealthSyncJobService : JobService() {
                 )
                 if (!isActive() || settings.getBoolean("global_paused", true) ||
                     settings.getBoolean("notification_account_paused", true) || !localConsent ||
+                    !runCatching { DeviceCredentialStore(this).hasUsableSession() }.getOrDefault(false) ||
                     !NotificationAccessState.isGranted(this) || !noticeCurrent ||
                     !NotificationCapabilityTransmitGate.allows(finalGate, localConsent, NotificationAccessState.isGranted(this))) {
                     return@withLock null

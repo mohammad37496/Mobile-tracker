@@ -40,7 +40,9 @@ internal object NotificationMetadataPolicy {
         notificationCategory: String? = null,
         publicNotification: Boolean = true,
         approvedPackages: Set<String> = emptySet(),
+        deviceSessionAvailable: Boolean = false,
     ): Boolean = consentAccepted && accessGranted && publicNotification &&
+        deviceSessionAvailable &&
         notificationCategory in setOf("sys", "promo", "progress", "status", "service") &&
         !packageName.isNullOrBlank() && isValidPackageName(packageName, approvedPackages) &&
         packageName in ownerAllowedPackages && packageName in userSelectedPackages

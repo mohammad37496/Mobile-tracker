@@ -31,6 +31,11 @@ class DeviceNotificationListenerService : NotificationListenerService() {
             val selected = prefs.getStringSet("notification_user_allowed_packages", emptySet())?.toSet().orEmpty()
             val approved = prefs.getStringSet("notification_approved_packages", emptySet())?.toSet().orEmpty()
             val now = System.currentTimeMillis()
+            val hasDeviceSession = runCatching { DeviceCredentialStore(this).hasUsableSession() }.getOrDefault(false)
+            if (!hasDeviceSession) {
+                runCatching { NotificationMetadataStore(this).use { it.clear() } }
+                return@withLock
+            }
             if (prefs.getBoolean("global_paused", true) || prefs.getBoolean("notification_account_paused", true) ||
                 !NotificationMetadataPolicy.serverGateIsFresh(prefs.getLong("notification_gate_confirmed_at", 0L), now) ||
                 !DevicePrivacyNoticePolicy.canCollect(
@@ -41,7 +46,8 @@ class DeviceNotificationListenerService : NotificationListenerService() {
                 !NotificationMetadataPolicy.shouldCapture(sbn.packageName, allowed,
                     prefs.getBoolean("notification_consent_accepted", false) && prefs.getBoolean("notification_feature_enabled", false),
                     NotificationAccessState.isGranted(this), selected, sbn.notification.category,
-                    NotificationMetadataPolicy.isPublicNotification(sbn.notification.visibility == Notification.VISIBILITY_PUBLIC), approved)) return@withLock
+                    NotificationMetadataPolicy.isPublicNotification(sbn.notification.visibility == Notification.VISIBILITY_PUBLIC), approved,
+                    deviceSessionAvailable = hasDeviceSession)) return@withLock
             // Intentionally do not access sbn.notification.extras, title, text, people, images or RemoteViews.
             val appLabel = runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(sbn.packageName, 0)).toString() }.getOrNull()
             val keyHash = MessageDigest.getInstance("SHA-256").digest(sbn.key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
