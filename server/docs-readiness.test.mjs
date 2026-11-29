@@ -26,6 +26,8 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.doesNotMatch(deploymentDocs, /Production remains at 0013|13 migrations are recorded|all 16 migration markers|0014[–-]0016 remain pending/i);
   assert.match(implementationStatus, /2213efb3006b5d051a3957aeafe98c39834fdd31/);
   assert.match(implementationStatus, /PRs #10–#23 are merged/);
+  assert.match(implementationStatus, /six source disclosure variables .* are all unset/);
+  assert.match(implementationStatus, /0` allowlist rows and `0` non-empty allowlists/);
   assert.match(liaraGuide, /\/readyz=503.*schema_migrations_pending/);
   assert.match(liaraGuide, /Backup inventory برابر `\[\]`/i);
   assert.match(liaraGuide, /۱۳ migration از 0001 تا 0013 ثبت شده‌اند/);

@@ -70,6 +70,8 @@ The raw REA run is preserved read-only in the separate `D:\hirmand\DeviceControl
 | Live `/healthz` | HTTP 200 |
 | Live `/readyz` | Fresh read-only probe: HTTP 503 `{"status":"not_ready","error":"schema_migrations_pending"}` |
 | Live `/v1/privacy-notice` | HTTP 200, `requiredVersion=privacy-notice-v2`. Runtime `DEVICE_PRIVACY_NOTICE_VERSION` is unset; deployed `http/server.mjs` defaults to v2 and its SHA-256 differs from mainline source (runtime `8c42a237…`, mainline `3ad26e6a…`). This is an old image/source, not an environment override; exact deployment commit was not exposed. |
+| Public disclosure configuration | The old runtime response contains only `requiredVersion`; the six source disclosure variables (controller, contact, processor, region, backup retention, audit retention) are all unset in the app environment. |
+| Notification collection gate | Runtime approved-package count is `0`; read-only DB inventory reports `0` allowlist rows and `0` non-empty allowlists. Server ingestion therefore remains default-deny. |
 | Worker logs | Release v16 recorded `Worker paused (schema_migrations_pending)`; older v7 had `42P01` before readiness hardening |
 | Backup | Fresh read-only `liara db backup list` reported `[]`; no provider-native PostgreSQL backup has been confirmed in Liara Console |
 
@@ -85,7 +87,7 @@ The current mainline SHA is `2213efb3006b5d051a3957aeafe98c39834fdd31`; PRs #10�
 2. **Docker image:** install/start Docker Engine locally to run the documented `docker build`; static context and Docker tests already pass. Remote build is not a workaround for the production backup gate.
 3. **Physical-device E2E:** ADB detects Samsung SM-J730F (Android 9/API 28). No installation, replacement or app execution was performed. Owner must explicitly confirm company test ownership and authorize installation; a dedicated safe test account is also missing.
 4. **Release signing:** provide the original signing keystore securely through the four documented process environment variables. No replacement key was created; no Release APK was built.
-5. **Organization disclosure/allowlist:** controller, contact, processor, region, backup/audit retention and approved package IDs require verified values from the organization owner. Notification metadata remains disabled until exact package IDs are approved.
+5. **Organization disclosure/allowlist:** all six disclosure environment values (controller, contact, processor, region, backup retention and audit retention) are currently unset and require verified values from the organization owner. Runtime approved-package count is 0 and the DB allowlist table has 0 rows; notification metadata remains disabled until exact package IDs are approved.
 6. **Legacy inventory retention:** installed-app collection/read routes are unregistered and return 404, but legacy tables and the worker rule preserving the latest historical inventory snapshot remain. A purge requires an owner-approved plan and verified backup; no purge or migration was performed.
 7. **Reporting scope:** current dashboard provides live fleet summaries, per-device 30-day battery history only while current health consent is active, and bounded security-event/audit views. A scheduled/exportable management-report workflow is not implemented or claimed complete.
 
