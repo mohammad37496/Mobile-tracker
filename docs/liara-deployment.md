@@ -100,6 +100,52 @@ npm.cmd run db:migrate
 
 گیت‌های staging: build واقعی Docker، deploy به App مستقل، migration فقط روی دیتابیس staging، `/healthz=200`، `/readyz=200`، privacy notice v3، ورود owner/admin/reader مصنوعی، ثبت حداقل ده دستگاه synthetic، آزمون consent revoke/regrant و تأیید عدم انتقال داده به Production. موفقیت staging به‌تنهایی مجوز Production نیست.
 
+### طرح اجرایی مستقل (آماده‌سازی، نه مجوز ایجاد منابع)
+
+نام‌های پیشنهادی زیر صرفاً placeholder هستند و تا تأیید مالک نباید ساخته شوند:
+
+| منبع | نام پیشنهادی | جداسازی الزامی |
+|---|---|---|
+| Docker App | `mobile-tracker-staging` | برنامه و دامنه staging مستقل؛ هرگز از `mobile-tracker.liara.run` استفاده نشود |
+| PostgreSQL | `mobile-tracker-staging-db` | دیتابیس و credential مستقل؛ فقط شبکه خصوصی App staging |
+| Object Storage | غیرفعال | فایل‌ها در نسخه فعلی لازم نیستند؛ در صورت نیاز آینده، bucket و کلید مستقل staging |
+
+**Region:** جدول قیمت عمومی Liara می‌گوید موقعیت پلن‌ها ایران است، اما شهر/دیتاسنتر دقیق یا انتخاب region برای این App و DB را مشخص نمی‌کند. بنابراین محل پردازش دقیق و امکان انتخاب یک region یکسان در Console هنوز تأیید نشده است. پیش از ساخت، مالک باید محل پردازش مورد قبول را با Liara و الزامات سازمانی تطبیق دهد؛ region یا residency را حدس نزنید. [جدول رسمی قیمت Liara](https://mail.liara.ir/pricing/) (بازبینی 2026-11-29).
+
+**پیکربندی شروع و برآورد هزینه:** برای staging کم‌مصرف، نقطه شروع پیشنهادی App پلن PaaS «مریخ» (۱ GB RAM، ۱ CPU، ۱۰ GB SSD؛ ۳۳۹٬۰۰۰ تومان ماهانه یا ۴۷۰٫۸ تومان ساعتی) و PostgreSQL پلن DBaaS «زمین» (۰٫۵۱۲ GB RAM، ۰٫۵ CPU، ۵ GB SSD؛ ۲۰۹٬۰۰۰ تومان ماهانه یا ۲۹۰٫۲ تومان ساعتی) است. جمع پایه حدود **۵۴۸٬۰۰۰ تومان برای ۳۰ روز** یا **۷۶۱ تومان در ساعت** است. این یک برآورد اولیه از جدول عمومی است، نه قیمت نهایی/پیش‌فاکتور؛ قبل از خرید، قیمت و منابع قابل انتخاب را در Console دوباره بررسی کنید. هزینه دانلود ترافیک در جدول ۱٬۵۰۰ تومان به‌ازای هر GB اعلام شده و IPv4 در صورت تخصیص ۱۴۹٬۰۰۰ تومان ماهانه اضافه می‌کند؛ در برآورد پایه IPv4، ترافیک، Object Storage، مالیات/هزینه‌های احتمالی دیگر لحاظ نشده‌اند. برای محیط کوتاه‌مدت، خاموش/حذف‌کردن منابع فقط طبق تأیید مالک و سیاست نگهداری انجام شود.
+
+**Secrets و داده:** تمام مقادیر زیر باید مختص staging تولید شوند؛ هیچ مقدار Production را کپی نکنید:
+
+- `DATABASE_URL` به PostgreSQL مستقل staging؛ تنظیم TLS مطابق endpoint خصوصی/عمومی همان DB و بدون public exposure.
+- `AUTH_JWT_SECRET` تصادفی مستقل، `AUTH_JWT_ISSUER` و `AUTH_JWT_AUDIENCE` مجزا، و `WEB_ORIGIN` برابر مبدأ HTTPS واقعی staging.
+- `OWNER_USERNAME`، `OWNER_PASSWORD_HASH`، `OWNER_USER_ID` و `OWNER_ACCOUNT_ID` فقط برای حساب آزمایشی synthetic.
+- نسخه‌های consent/grant/privacy با قرارداد source جاری (`device-consent-v1`، `owner-grant-v1` و `privacy-notice-v3`). disclosureهای controller/contact/processor/region/retention باید مقادیر تأییدشده و صادقانه داشته باشند؛ مقدار ساختگی یا Production را جایگزین نکنید. تا فراهم‌شدن آن‌ها `/readyz` باید fail-closed بماند.
+- `DEVICE_NOTIFICATION_APPROVED_PACKAGES` خالی؛ Firebase service account، کلید رمزنگاری FCM و `google-services.json` لازم نیستند و نباید به staging اضافه شوند. هیچ telemetry یا capability جدیدی فعال نشود.
+
+**ترتیب اجرا پس از مجوز صریح منابع و تأیید region/budget/owner:**
+
+1. در Liara Console، App و PostgreSQL مستقل با نام‌های تأییدشده بسازید؛ DB را private نگه دارید و اتصال App به همان DB را تأیید کنید.
+2. secrets بالا را جداگانه در App staging تنظیم کنید؛ قبل از deploy مقدارهای Production را export/copy نکنید. دامنه HTTPS staging را از Console دریافت و همان را در `WEB_ORIGIN` قرار دهید.
+3. فقط commit تأییدشده‌ای را که Backend/Web/Android CI آن موفق است، با Dockerfile ترکیبی فعلی deploy کنید:
+
+   ```powershell
+   liara deploy --path . --platform docker --app mobile-tracker-staging --port 3000 --dockerfile server/Dockerfile
+   ```
+
+4. migration فقط در App staging و روی DB staging اجرا شود؛ دستور زیر نمونهٔ مسیر shell مستندشده است و نباید با App/DB تولیدی اجرا شود:
+
+   ```powershell
+   liara app shell --app mobile-tracker-staging --command 'node db/migrate.mjs'
+   ```
+
+5. `/healthz` را برای liveness و `/readyz` را جداگانه برای readiness بررسی کنید. ادامهٔ QA فقط با `/readyz=200`، تمام ۱۸ migration marker، privacy v3 و disclosure/owner config تأییدشده مجاز است. سپس owner/admin/reader آزمایشی و حداقل ده دستگاه synthetic بسازید و consent revoke/regrant، pause/unlink، sync و عدم اختلاط با Production را بررسی کنید.
+
+**Rollback:** در صورت مشکل نسخه، از تاریخچه Deployments در Liara Console به آخرین نسخه موفق staging برگردید؛ امکان بازگشت نسخه در امکانات PaaS اعلام شده است. این rollback فقط برای App است. migrationها را به‌صورت خودکار down نکنید: rollback برنامه فقط وقتی مجاز است که نسخه قبلی با schema فعلی سازگار باشد. در غیر این صورت انتشار را متوقف و یک اصلاح forward-only تهیه کنید. اگر بازیابی DB لازم شد، پس از مجوز مالک از backup provider-native به **یک DB مقصد جدید و جداگانه** در Liara Console restore کنید، صحت داده/ledger را بسنجید و فقط بعد از تأیید مقصد، اتصال staging را تغییر دهید؛ هرگز Production را مقصد restore یا آزمایش rollback نکنید.
+
+**پاک‌سازی staging:** پس از ثبت نتیجه QA و نگهداری evidence موردنیاز، مالک باید پایان آزمون و حذف را تأیید کند. ابتدا دسترسی عمومی staging را ببندید و synthetic account/deviceها و هر bucket آزمایشی را طبق سیاست نگهداری حذف کنید؛ سپس App و DB staging را جداگانه از Console حذف کنید تا هزینه ادامه پیدا نکند. پیش از حذف، نام/شناسه منابع را دوباره با placeholderهای staging تطبیق دهید و مطمئن شوید هیچ اتصال یا داده Production در آن‌ها نیست. هیچ worktree، patch، APK، screenshot یا log توسعه را به‌عنوان بخشی از پاک‌سازی Liara حذف نکنید.
+
+**وضعیت فعلی:** این runbook فقط برنامه اجرایی است. در این مأموریت App/DB/bucket ایجاد نشده، deploy/migration انجام نشده، secret/env/DNS تغییر نکرده و backup/restore اجرا نشده است. نام منابع، region دقیق، بودجه نهایی، disclosure معتبر و مجوز مالک همچنان گیت انسانی هستند.
+
 پس از اتصال App به source حاوی همین workspace و تعیین Dockerfile زیر، از ریشه پروژه deploy کنید:
 
 ```powershell
