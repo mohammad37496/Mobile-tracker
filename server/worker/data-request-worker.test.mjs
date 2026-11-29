@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { waitForWorkerDelay } from './data-request-worker.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { isWorkerSchemaReady, processOneDataRequest } from './data-request-worker.mjs';
@@ -19,6 +22,61 @@ test('worker SIGTERM aborts long schema/database retry sleeps so cleanup can run
   const waiting = waitForWorkerDelay(30_000, controller.signal);
   controller.abort();
   assert.equal(await waiting, false);
+});
+
+test('real worker child process handles SIGTERM during database retry sleep and exits cleanly', {
+  skip: process.platform === 'win32' ? 'Node cannot deliver POSIX SIGTERM to child processes on Windows.' : false,
+}, async (t) => {
+  const workerEntry = fileURLToPath(new URL('./data-request-worker.mjs', import.meta.url));
+  const serverDirectory = fileURLToPath(new URL('../', import.meta.url));
+  const env = { ...process.env, WORKER_ID: 'sigterm-integration-test', WORKER_POLL_INTERVAL_MS: '30000' };
+  delete env.DATABASE_URL;
+  delete env.DATABASE_SSL;
+  const child = spawn(process.execPath, [workerEntry], {
+    cwd: serverDirectory,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  let resolveRetrying;
+  const retrying = new Promise((resolve) => { resolveRetrying = resolve; });
+  const started = new Promise((resolve, reject) => {
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      stdout += chunk;
+      if (stdout.includes('Mobile Tracker background worker started: sigterm-integration-test')) resolve();
+    });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => {
+      stderr += chunk;
+      if (stderr.includes('Worker database check failed')) resolveRetrying();
+    });
+    child.once('error', reject);
+    child.once('exit', (code, signal) => reject(new Error(`Worker exited before startup (${signal || code}). ${stderr}`)));
+  });
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+  });
+
+  const withTimeout = async (promise, message) => {
+    let timer;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), 5000); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  await withTimeout(started, 'Worker did not start within five seconds.');
+  await withTimeout(retrying, 'Worker did not enter database retry backoff within five seconds.');
+
+  const exited = once(child, 'exit');
+  assert.equal(child.kill('SIGTERM'), true);
+  const [code, signal] = await withTimeout(exited, 'Worker did not exit after SIGTERM.');
+  assert.equal(code, 0, stderr);
+  assert.equal(signal, null);
+  assert.match(stderr, /Worker database check failed/);
 });
 
 function repositoryWithSchema({ missingRelation = null, missingMigration = null } = {}) {
