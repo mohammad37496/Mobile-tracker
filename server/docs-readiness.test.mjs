@@ -39,6 +39,7 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(liaraGuide, /فرمان `liara db restore` در CLI نصب‌شده وجود ندارد/);
   assert.match(liaraGuide, /docs\.liara\.ir\/dbaas\/restore-using-console/);
   assert.match(liaraGuide, /دیتابیس جدید مقصد/);
+  assert.match(liaraGuide, /SELECT version, checksum, applied_at FROM devicecontrol\.schema_migrations/);
   assert.match(liaraGuide, /liara app list --output json` فقط App فعال `mobile-tracker`/);
   assert.match(liaraGuide, /liara db list --output json` فقط دیتابیس PostgreSQL با نام `theglobalinformationnetwork`/);
   assert.match(liaraGuide, /هیچ Liara App\/DB جداگانه‌ای برای staging تأیید نشده است/);
