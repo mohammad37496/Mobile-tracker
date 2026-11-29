@@ -27,6 +27,15 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : Activity() {
+    private data class PendingNotificationConsentReport(
+        val enabled: Boolean,
+        val permissionState: String,
+        val actionAt: String,
+        val credentialsOverride: DeviceCredentials?,
+        val localSessionRevokedForSafety: Boolean,
+        val localSessionRevocationConfirmed: Boolean,
+    )
+
     private val io: ExecutorService = Executors.newSingleThreadExecutor()
     private val destroyed = AtomicBoolean(false)
     private lateinit var preferences: android.content.SharedPreferences
@@ -59,6 +68,7 @@ class MainActivity : Activity() {
     private var privacyNoticeVerified = false
     private var privacyNoticeCheckInFlight = false
     private var notificationConsentReportInFlight = false
+    private var pendingNotificationConsentReport: PendingNotificationConsentReport? = null
     private var healthConsentReportInFlight = false
     private val store by lazy { DeviceCredentialStore(this) }
     private val api: DeviceApiClient? by lazy {
@@ -790,8 +800,21 @@ class MainActivity : Activity() {
         localSessionRevokedForSafety: Boolean = false,
         localSessionRevocationConfirmed: Boolean = false,
     ) {
-        if (notificationConsentReportInFlight) return
-        val client = api ?: return
+        if (notificationConsentReportInFlight) {
+            pendingNotificationConsentReport = PendingNotificationConsentReport(
+                enabled, permissionState, actionAt, credentialsOverride,
+                localSessionRevokedForSafety, localSessionRevocationConfirmed,
+            )
+            if (localSessionRevokedForSafety) showStatus("جمع‌آوری محلی در حالت توقف امن است؛ گزارش لغو سرور در حال انجام درخواست قبلی است و پس از پایان باید دوباره بررسی شود.")
+            return
+        }
+        val client = api ?: run {
+            if (localSessionRevokedForSafety) showStatus(
+                if (localSessionRevocationConfirmed) "اعتبارنامه محلی حذف شد؛ نشانی سرور موجود نیست و مالک باید مجوز اعلان را از پنل لغو کند."
+                else "قفل ایمنی این اجرا فعال است، اما حذف اعتبارنامه محلی تأیید نشد و نشانی سرور نیز موجود نیست؛ برنامه را دوباره راه‌اندازی نکنید."
+            )
+            return
+        }
         val credentials = credentialsOverride ?: runCatching { session?.credentials() }.getOrNull() ?: run {
             if (localSessionRevokedForSafety) showStatus(
                 if (localSessionRevocationConfirmed) "اعتبارنامه محلی حذف شد؛ لغو سرور هنوز تأیید نشده و مالک باید مجوز اعلان را از پنل لغو کند."
@@ -821,6 +844,8 @@ class MainActivity : Activity() {
             }.getOrNull()
             postToUi {
                 notificationConsentReportInFlight = false
+                val pendingReport = pendingNotificationConsentReport
+                pendingNotificationConsentReport = null
                 if (response?.status == 200) {
                     preferences.edit().putBoolean("notification_feature_enabled", enabled)
                         .putBoolean("notification_activation_requested", enabled)
@@ -834,7 +859,7 @@ class MainActivity : Activity() {
                         enabled -> "رضایت اعلان‌های انتخابی در سرور ثبت شد."
                         else -> "رضایت اعلان‌ها لغو شد."
                     })
-                    if (!localSessionRevokedForSafety) refreshServerState()
+                    if (pendingReport == null && !localSessionRevokedForSafety) refreshServerState()
                 } else {
                     showStatus(when {
                         localSessionRevokedForSafety && localSessionRevocationConfirmed -> "اعتبارنامه محلی حذف شد؛ لغو سرور تأیید نشد. مالک باید مجوز اعلان را از پنل لغو کند."
@@ -842,6 +867,12 @@ class MainActivity : Activity() {
                         enabled -> "فعال‌سازی کامل نشد؛ رضایت تا تأیید سرور غیرفعال می‌ماند."
                         else -> "دریافت اعلان‌ها فوراً در این گوشی متوقف شد؛ ثبت لغو در سرور در اولین اتصال دوباره تلاش می‌شود."
                     })
+                }
+                pendingReport?.let {
+                    reportNotificationConsent(
+                        it.enabled, it.permissionState, it.actionAt, it.credentialsOverride,
+                        it.localSessionRevokedForSafety, it.localSessionRevocationConfirmed,
+                    )
                 }
             }
         }
@@ -891,6 +922,7 @@ class MainActivity : Activity() {
             var password = suppliedPassword
             val result = try {
                 runCatching {
+                    check(prepareForNewEnrollment()) { "local_consent_reset_failed" }
                     val installId = preferences.getString("installation_id", null) ?: UUID.randomUUID().toString().also {
                         check(preferences.edit().putString("installation_id", it).commit())
                     }
@@ -906,7 +938,6 @@ class MainActivity : Activity() {
                 password = ""
             }
             val response = result.getOrNull()
-            if (response?.status == 201) DeviceCredentialOperationLock.onNewEnrollmentStarted()
             val saved = response?.let { session?.saveDeviceCredentials(it) == true && it.status == 201 } == true
             postToUi {
                 if (saved) {
@@ -918,12 +949,15 @@ class MainActivity : Activity() {
                     if (response?.status == 409 && !requiredNoticeVersion.isNullOrBlank()) {
                         showPrivacyNoticeIfRequired(requiredNoticeVersion)
                     }
-                    showStatus(when (response?.status) {
+                    showStatus(when {
+                        result.exceptionOrNull()?.message == "local_consent_reset_failed" -> "ورود متوقف شد؛ پاک‌سازی امن رضایت یا صف محلی تأیید نشد و وضعیت اعتبارنامه قبلی نامطمئن است. برنامه را دوباره راه‌اندازی نکنید؛ پس از رفع خطای ذخیره‌سازی دوباره تلاش کنید."
+                        else -> when (response?.status) {
                         401 -> "نام کاربری یا رمز عبور نادرست است، یا حساب مالک فعال نیست."
                         429 -> "تعداد تلاش‌های ورود زیاد است؛ کمی بعد دوباره تلاش کنید."
                         422 -> "مشخصات دستگاه برای ثبت اتصال معتبر نیست."
                         503 -> "ورود مستقیم فعلاً در سرور پیکربندی نشده است."
-                        else -> "ورود ناموفق بود؛ اتصال قبلی این گوشی حفظ شد."
+                        else -> "ورود ناموفق بود؛ اتصال قبلی ممکن است باقی باشد، اما جمع‌آوری تا پذیرش رضایت‌های تازه غیرفعال است."
+                        }
                     })
                     refreshServerState()
                 }
@@ -950,7 +984,7 @@ class MainActivity : Activity() {
             }
             val response = result.getOrNull()
             val serverUnlinked = response?.let { DeviceUnlinkPolicy.shouldClearLocalCredentials(it.status) } == true
-            val localCollectionStateCleared = serverUnlinked && clearLocalCollectionStateForUnlink()
+            val localCollectionStateCleared = serverUnlinked && clearLocalCollectionState()
             val localCredentialsCleared = serverUnlinked && runCatching { checkNotNull(session).revokeLocal(); true }.getOrDefault(false)
             postToUi {
                 unlinkButton.isEnabled = !serverUnlinked && store.read() != null
@@ -981,9 +1015,10 @@ class MainActivity : Activity() {
             }
         }
     }
-    /** Clear local collection intent and the durable notification outbox after server-confirmed unlink. */
+    /** Clear local collection intent and the durable notification outbox before unlink or a new enrollment. */
     @SuppressLint("ApplySharedPref")
-    private fun clearLocalCollectionStateForUnlink(): Boolean = runCatching {
+    private fun clearLocalCollectionState(): Boolean = runCatching {
+        DeviceCredentialOperationLock.onCollectionRevocationStarted()
         NotificationMetadataCaptureLock.withLock {
             val persisted = preferences.edit()
                 .putBoolean("notification_account_paused", true)
@@ -992,6 +1027,7 @@ class MainActivity : Activity() {
                 .putBoolean("notification_consent_accepted", false)
                 .putBoolean("notification_feature_enabled", false)
                 .putBoolean("notification_activation_requested", false)
+                .putBoolean("notification_consent_action_enabled", false)
                 .putBoolean("notification_consent_report_pending", false)
                 .putStringSet("notification_user_allowed_packages", emptySet())
                 .putStringSet("notification_allowed_packages", emptySet())
@@ -1000,10 +1036,19 @@ class MainActivity : Activity() {
                 .remove("device_health_consent_action_at")
                 .remove("notification_consent_action_at")
                 .commit()
-            NotificationMetadataStore(this).use { it.clear() }
-            persisted
+            val queueCleared = runCatching { NotificationMetadataStore(this).use { it.clear() }; true }.getOrDefault(false)
+            persisted && queueCleared
         }
     }.getOrDefault(false)
+
+    private fun prepareForNewEnrollment(): Boolean {
+        DeviceCredentialOperationLock.onNewEnrollmentStarted()
+        val collectionStateCleared = clearLocalCollectionState()
+        if (collectionStateCleared) return true
+        // If durable consent/outbox reset fails, remove the prior credential family before aborting login.
+        runCatching { DeviceCredentialStore(this).clear() }
+        return false
+    }
 
     private fun onHealthConsentChanged(enabled: Boolean, mirrorSwitch: Switch? = null) {
         if (healthConsentReportInFlight) {
