@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildSecurityEventsPath, getConnectivityPresentation, getSecurityEventDisplay } from './dashboard-ui.mjs';
+import { buildSecurityEventsPath, getConnectivityPresentation, getSecurityEventDisplay, isDashboardSessionExpired, resolveSecurityEventDeviceFilter } from './dashboard-ui.mjs';
 
 test('offline presentation becomes visible and online presentation requests recovery refresh', () => {
   assert.equal(getConnectivityPresentation(false).visible, true);
@@ -18,6 +18,19 @@ test('security events path scopes account event list by device, date and opaque 
   assert.equal(url.searchParams.get('from'), '2026-11-01T00:00:00.000Z');
   assert.equal(url.searchParams.get('to'), '2026-11-28T00:00:00.000Z');
   assert.equal(url.searchParams.get('cursor'), 'opaque + token');
+});
+
+test('security event device filter defaults to selected device but preserves explicit all-device and other-device choices', () => {
+  assert.equal(resolveSecurityEventDeviceFilter({ selectedDeviceId:'device-a' }), 'device-a');
+  assert.equal(resolveSecurityEventDeviceFilter({ selectedDeviceId:'device-b', currentValue:'', userSelected:true }), '');
+  assert.equal(resolveSecurityEventDeviceFilter({ selectedDeviceId:'device-b', currentValue:'device-a', userSelected:true }), 'device-a');
+});
+
+test('notification request authentication expiry is distinguished from retryable authorization and service errors', () => {
+  assert.equal(isDashboardSessionExpired({ status:401 }), true);
+  assert.equal(isDashboardSessionExpired({ status:403 }), false);
+  assert.equal(isDashboardSessionExpired({ status:503 }), false);
+  assert.equal(isDashboardSessionExpired(new Error('offline')), false);
 });
 
 test('security event display uses an allowlist and never returns arbitrary metadata or message content', () => {

@@ -11,9 +11,9 @@ test('battery history clamps the repository query at 3000 and uses the server-re
     async query(sql, params) { queryText = sql; queryParams = params; return { rows: [] }; },
   });
   await repository.listBatteryHistory({ accountId: 'account', deviceId: 'device', limit: 150 });
-  assert.equal(queryParams[2], 150);
+  assert.equal(queryParams[5], 150);
   await repository.listBatteryHistory({ accountId: 'account', deviceId: 'device', limit: 5000 });
-  assert.equal(queryParams[2], 3000);
+  assert.equal(queryParams[5], 3000);
   assert.match(queryText, /received_at>=now\(\)-interval '30 days'/);
   assert.match(queryText, /ORDER BY s\.received_at DESC,s\.sequence DESC/);
 });
@@ -89,10 +89,12 @@ test('keyset pagination preserves PostgreSQL microseconds across device and tele
     ['listLocationSamples', 'id'],
     ['listUserFiles', 'id'],
   ]) {
-    const firstPage = await repository[method]({ accountId, deviceId, limit: 2 });
+    const paginationOptions={accountId,deviceId,limit:2};
+    if(method==='listNotificationMetadata')paginationOptions.approvedPackages=['com.example.visible'];
+    const firstPage = await repository[method](paginationOptions);
     assert.equal(firstPage.items.length, 2, `${method} first page`);
     assert.equal(typeof firstPage.nextCursor, 'string', `${method} next cursor`);
-    const nextPage = await repository[method]({ accountId, deviceId, limit: 2, cursor: firstPage.nextCursor });
+    const nextPage = await repository[method]({...paginationOptions,cursor:firstPage.nextCursor});
     assert.equal(nextPage.items.length, 1, `${method} second page`);
     assert.equal(nextPage.nextCursor, null, `${method} terminal cursor`);
     assert.equal(new Set([...firstPage.items, ...nextPage.items].map((item) => item[key])).size, 3, `${method} no skipped/duplicate rows`);
@@ -112,7 +114,7 @@ test('battery history is bounded to 3,000 rows and ordered by server receipt tim
   const accountId = '00000000-0000-4000-8000-000000000099';
   const deviceId = '00000000-0000-4000-8000-000000000001';
   await repository.listBatteryHistory({ accountId, deviceId, limit: 9000 });
-  assert.equal(capturedParams[2], 3000);
+  assert.equal(capturedParams[5], 3000);
   assert.match(capturedSql, /received_at>=now\(\)-interval '30 days'/);
   assert.match(capturedSql, /ORDER BY s\.received_at DESC,s\.sequence DESC/);
 });

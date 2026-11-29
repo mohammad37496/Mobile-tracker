@@ -137,6 +137,33 @@ test('readiness classifies an incomplete PostgreSQL schema as migrations pending
     assert.deepEqual(await response.json(),{status:'not_ready',error:'schema_migrations_pending'});
   }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
+test('readiness rejects an obsolete privacy notice version even when schema and disclosure are ready',async()=>{
+  const accountId='123e4567-e89b-42d3-a456-426614174001';
+  const repository={
+    pool:{query:async(sql)=>sql.includes('migration_table_exists')
+      ?{rows:[{migration_table_exists:true}]}
+      :{rows:[{schema_ready:true}]}},
+    isActiveAccountMember:async()=>true,
+  };
+  const env={
+    NODE_ENV:'test',DEVICE_PRIVACY_NOTICE_VERSION:'privacy-notice-v2',
+    DEVICE_CONSENT_VERSION:'device-consent-v1',OWNER_GRANT_VERSION:'owner-grant-v1',
+    DEVICE_PRIVACY_CONTROLLER_NAME:'Example Company',DEVICE_PRIVACY_CONTACT:'privacy@example.invalid',
+    DEVICE_DATA_PROCESSOR_NAME:'Example Processor',DEVICE_DATA_REGION:'Iran',
+    DEVICE_BACKUP_RETENTION:'30 days',DEVICE_AUDIT_RETENTION:'90 days',
+    OWNER_USERNAME:'private-owner',OWNER_USER_ID:'owner-1',OWNER_ACCOUNT_ID:accountId,
+    OWNER_PASSWORD_HASH:hashOwnerPassword('test-password'),
+    AUTH_JWT_SECRET:'test-owner-jwt-secret-with-at-least-thirty-two-characters',
+    AUTH_JWT_ISSUER:'issuer',AUTH_JWT_AUDIENCE:'api',
+  };
+  const server=createApiServer({repository,env});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const response=await fetch(`http://127.0.0.1:${server.address().port}/readyz`);
+    assert.equal(response.status,503);
+    assert.deepEqual(await response.json(),{status:'not_ready',error:'privacy_notice_version_unsupported'});
+  }finally{await new Promise((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
 test('API readiness fails closed for each API-required relation and each required migration marker',async()=>{
   assert.equal(WORKER_SCHEMA_REQUIRED_RELATIONS.length,25);
   assert.equal(new Set(WORKER_SCHEMA_REQUIRED_RELATIONS).size,25);
@@ -211,7 +238,7 @@ test('readiness requires valid private owner authentication config and an active
       const ready=await fetch(instance.base+'/readyz');
       assert.equal(ready.status,503,name);
       const payload=await ready.text();
-      assert.deepEqual(JSON.parse(payload),{status:'not_ready',error:'authentication_not_ready'},name);
+      assert.deepEqual(JSON.parse(payload),{status:'not_ready',error:name==='empty device privacy notice version'?'privacy_notice_version_unsupported':'authentication_not_ready'},name);
       assert.doesNotMatch(payload,/private-owner|owner-1|123e4567|scrypt|jwt-secret|tracker\.example/);
     }finally{await new Promise((resolve,reject)=>instance.server.close(error=>error?reject(error):resolve()));}
   }

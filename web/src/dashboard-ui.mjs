@@ -45,6 +45,14 @@ export function buildSecurityEventsPath({ deviceId = '', from = '', to = '', cur
   return `/owner/security-events?${params}`;
 }
 
+export function resolveSecurityEventDeviceFilter({ selectedDeviceId = '', currentValue = '', userSelected = false } = {}) {
+  return userSelected ? currentValue : selectedDeviceId;
+}
+
+export function isDashboardSessionExpired(error) {
+  return error?.status === 401;
+}
+
 /** Only explicitly approved, non-sensitive event fields are exposed to the UI. */
 export function getSecurityEventDisplay(event = {}) {
   const action = typeof event.action === 'string' ? event.action : '';
