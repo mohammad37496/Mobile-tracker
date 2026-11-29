@@ -96,7 +96,7 @@ npm.cmd run db:migrate
 
 ## محیط staging
 
-تا آخرین بررسی 2026-11-29، **هیچ Liara App/DB جداگانه‌ای برای staging تأیید نشده است**؛ دامنهٔ `mobile-tracker.liara.run` محیط Production شناخته‌شده است و نباید staging فرض شود. قبل از ساخت staging، owner باید نام App، دیتابیس مستقل، دامنه و بودجه را تأیید کند. staging نباید به دیتابیس، secretها یا Object Storage تولیدی متصل شود. تمام آزمون‌های staging فقط با حساب‌ها و دستگاه‌های synthetic انجام شوند؛ **هیچ دادهٔ واقعی کارمند وارد staging نشود**. Firebase/FCM تا تحویل پیکربندی معتبر محلی غیرفعال می‌ماند و allowlist فرادادهٔ اعلان خالی است.
+تا آخرین بررسی read-only در 2026-11-29، `liara app list --output json` فقط App فعال `mobile-tracker` و `liara db list --output json` فقط دیتابیس PostgreSQL با نام `theglobalinformationnetwork` را نشان داد؛ بنابراین **هیچ Liara App/DB جداگانه‌ای برای staging تأیید نشده است**. دامنهٔ `mobile-tracker.liara.run` محیط Production شناخته‌شده است و نباید staging فرض شود. قبل از ساخت staging، owner باید نام App، دیتابیس مستقل، دامنه و بودجه را تأیید کند. staging نباید به دیتابیس، secretها یا Object Storage تولیدی متصل شود. تمام آزمون‌های staging فقط با حساب‌ها و دستگاه‌های synthetic انجام شوند؛ **هیچ دادهٔ واقعی کارمند وارد staging نشود**. Firebase/FCM تا تحویل پیکربندی معتبر محلی غیرفعال می‌ماند و allowlist فرادادهٔ اعلان خالی است.
 
 گیت‌های staging: build واقعی Docker، deploy به App مستقل، migration فقط روی دیتابیس staging، `/healthz=200`، `/readyz=200`، privacy notice v3، ورود owner/admin/reader مصنوعی، ثبت حداقل ده دستگاه synthetic، آزمون consent revoke/regrant و تأیید عدم انتقال داده به Production. موفقیت staging به‌تنهایی مجوز Production نیست.
 

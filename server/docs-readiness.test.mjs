@@ -31,6 +31,8 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(liaraGuide, /\/readyz=503.*schema_migrations_pending/);
   assert.match(liaraGuide, /backup list[^\n]*`\[\]`/i);
   assert.match(liaraGuide, /ledger دقیق migrationهای Production از این بررسی تأیید نشده است/);
+  assert.match(liaraGuide, /liara app list --output json` فقط App فعال `mobile-tracker`/);
+  assert.match(liaraGuide, /liara db list --output json` فقط دیتابیس PostgreSQL با نام `theglobalinformationnetwork`/);
   assert.match(liaraGuide, /هیچ Liara App\/DB جداگانه‌ای برای staging تأیید نشده است/);
   assert.match(liaraGuide, /هیچ دادهٔ واقعی کارمند وارد staging نشود/);
   assert.match(dockerGuide, /all 18 migration markers/);
