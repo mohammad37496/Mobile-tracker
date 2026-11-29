@@ -29,10 +29,14 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(implementationStatus, /PR #11 merged/);
   assert.match(implementationStatus, /PR #12 merged/);
   assert.match(implementationStatus, /PR #13 merged/);
+  assert.match(implementationStatus, /PR14 merged/);
+  assert.match(implementationStatus, /52ba0d1e14512aa05bc91ed8c4dcb466db8a74b3/);
   assert.match(liaraGuide, /\/readyz=503.*schema_migrations_pending/);
   assert.match(liaraGuide, /backup list[^\n]*`\[\]`/i);
   assert.match(liaraGuide, /ledger دقیق migrationهای Production از این بررسی تأیید نشده است/);
   assert.match(liaraGuide, /فرمان `liara db restore` در CLI نصب‌شده وجود ندارد/);
+  assert.match(liaraGuide, /docs\.liara\.ir\/dbaas\/restore-using-console/);
+  assert.match(liaraGuide, /دیتابیس جدید مقصد/);
   assert.match(liaraGuide, /liara app list --output json` فقط App فعال `mobile-tracker`/);
   assert.match(liaraGuide, /liara db list --output json` فقط دیتابیس PostgreSQL با نام `theglobalinformationnetwork`/);
   assert.match(liaraGuide, /هیچ Liara App\/DB جداگانه‌ای برای staging تأیید نشده است/);
@@ -41,4 +45,5 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(parityGuide, /all 18 migration markers/);
   assert.match(serverReadme, /exact Production migration ledger was not queried\/verified/);
   assert.match(serverReadme, /`liara db restore --help` returns “Command db:restore not found”/);
+  assert.match(serverReadme, /docs\.liara\.ir\/dbaas\/restore-using-console/);
 });
