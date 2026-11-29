@@ -29,6 +29,9 @@ test('OpenAPI documents current device, heartbeat and browser-session responses 
   assert.match(operation('/devices/me/privacy-notice', 'post'), /required: \[version, acceptedAt\]/);
   assert.match(operation('/auth/device/login', 'post'), /required: \[username, password, installationId, deviceInfo, privacyNoticeVersion, privacyNoticeAcceptedAt\]/);
   assert.match(operation('/devices/me/capabilities/{capability}/consent', 'put'), /Enabling requires a current device privacy notice receipt/);
+  const consentOperation = operation('/devices/me/capabilities/{capability}/consent', 'put');
+  assert.ok(consentOperation.includes("consentVersion: { type: string, minLength: 1, maxLength: 32, pattern: '.*\\S.*'"));
+  assert.ok(consentOperation.includes("userActionAt: { type: string, format: date-time, pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$'"));
   assert.match(operation('/devices/me/notification-apps', 'get'), /owner-selected notification source app allowlist/);
   assert.match(operation('/devices/me/notification-metadata', 'post'), /current privacy notice receipt, owner-grant disclosure version and notification-consent disclosure version are checked again inside the PostgreSQL transaction/);
   assert.match(operation('/devices/me/notification-metadata', 'post'), /stale versions return notification_capability_disabled/);

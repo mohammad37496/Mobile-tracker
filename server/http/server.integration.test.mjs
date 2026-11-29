@@ -606,6 +606,18 @@ test('HTTP device-health and notification metadata consent are gated; unrelated 
   });
   assert.equal(missingPermissionState.status, 422);
   assert.equal((await missingPermissionState.json()).error, 'invalid_consent');
+  const blankConsentVersion = await fetch(base + '/devices/me/capabilities/device_health/consent', {
+    method: 'PUT', headers: deviceHeaders,
+    body: JSON.stringify({ enabled: true, expectedVersion: health.version, consentVersion: '   ', osPermissionState: 'not_required', userActionAt: new Date().toISOString() }),
+  });
+  assert.equal(blankConsentVersion.status, 422);
+  assert.equal((await blankConsentVersion.json()).error, 'invalid_consent');
+  const nonCanonicalConsentTimestamp = await fetch(base + '/devices/me/capabilities/device_health/consent', {
+    method: 'PUT', headers: deviceHeaders,
+    body: JSON.stringify({ enabled: true, expectedVersion: health.version, consentVersion: acceptedConsentVersion, osPermissionState: 'not_required', userActionAt: new Date().toISOString().replace('Z', '+00:00') }),
+  });
+  assert.equal(nonCanonicalConsentTimestamp.status, 422);
+  assert.equal((await nonCanonicalConsentTimestamp.json()).error, 'invalid_consent');
   const extraConsentField = await fetch(base + '/devices/me/capabilities/device_health/consent', {
     method: 'PUT', headers: deviceHeaders,
     body: JSON.stringify({ enabled: true, expectedVersion: health.version, consentVersion: acceptedConsentVersion, osPermissionState: 'not_required', userActionAt: new Date().toISOString(), location: 'unexpected' }),

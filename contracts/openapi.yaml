@@ -419,9 +419,9 @@ paths:
               properties:
                 enabled: { type: boolean }
                 expectedVersion: { type: integer, minimum: 0 }
-                consentVersion: { type: string, maxLength: 32 }
+                consentVersion: { type: string, minLength: 1, maxLength: 32, pattern: '.*\S.*', description: Non-empty consent receipt version; whitespace-only values are rejected. }
                 osPermissionState: { type: string, enum: [granted, denied, not_required, unknown] }
-                userActionAt: { type: string, format: date-time }
+                userActionAt: { type: string, format: date-time, pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$', description: Canonical UTC ISO-8601 timestamp with exactly three millisecond digits and a trailing Z; offset timestamps are rejected. }
               required: [enabled, expectedVersion, consentVersion, osPermissionState, userActionAt]
       responses:
         '200': { description: Device-side consent receipt recorded; disabling is always allowed }
