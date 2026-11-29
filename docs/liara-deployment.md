@@ -79,7 +79,7 @@ npm.cmd run auth:hash-owner-password
 
 ## migration دیتابیس
 
-پیش از هر migration زنده، backup provider-native بسازید و قابلیت بازیابی آن را با restore واقعی به یک مقصد جداگانه اثبات کنید. آخرین بررسی read-only در 2026-11-29: `/healthz=200`، `/readyz=503` با `schema_migrations_pending`، نسخهٔ privacy notice در runtime برابر v2 درحالی‌که source نسخهٔ v3 را لازم می‌داند، و `liara db backup list -n theglobalinformationnetwork --output json` برابر `[]` بود. **ledger دقیق migrationهای Production از این بررسی تأیید نشده است**؛ ادعای «۱۳ migration ثبت‌شده» یا باقی‌ماندن دقیق 0014–0016 معتبر/تأییدشده نیست. سورس فعلی ۱۸ migration تا `0018_notification_metadata_approval_policy.sql` دارد. راهنمای CLI فرمان‌های create/list/download را نشان می‌دهد؛ فرمان `liara db restore` در CLI نصب‌شده وجود ندارد. بااین‌حال، راهنمای رسمی [بازیابی فایل پشتیبان در Liara Console](https://docs.liara.ir/dbaas/restore-using-console/) امکان ساخت **دیتابیس جدید مقصد** از backup انتخابی را توضیح می‌دهد: از بخش پشتیبان‌گیری دیتابیس مبدأ، آیکون بازیابی backup را انتخاب کنید، مشخصات دیتابیس جدید را وارد کنید و «راه‌اندازی و نصب دیتابیس» را بزنید. این قابلیت، CLI restore نیست و به‌تنهایی restore proof محسوب نمی‌شود؛ مقصد جداگانه باید واقعاً ساخته و سلامت/داده‌های بازیابی‌شده بررسی شوند. در این مأموریت backup ایجاد یا دانلود نشد و restore proof نیز انجام نشده است. برای این کار دسترسی عمومی دیتابیس را باز نکنید.
+پیش از هر migration زنده، backup provider-native بسازید و قابلیت بازیابی آن را با restore واقعی به یک مقصد جداگانه اثبات کنید. آخرین بررسی read-only در 2026-11-29: `/healthz=200`، `/readyz=503` با `schema_migrations_pending` و Backup inventory برابر `[]` بود. ledger واقعی با یک `BEGIN READ ONLY` از shell کانتینر و فقط ستون‌های version/checksum/applied_at خوانده شد: **۱۳ migration از 0001 تا 0013 ثبت شده‌اند و SHA-256 هر ۱۳ مورد با blob متناظر Git در mainline یکسان است؛ migrationهای 0014 تا 0018 ثبت نشده‌اند و پنج migration pending هستند.** inventory read-only اشیای schema نیز یک relation مفقود (`account_member_credentials`)، شش ستون مفقود (`devices.privacy_notice_version`, `devices.privacy_notice_accepted_at`, `devices.asset_code`, و سه ستون `notification_metadata_events.app_label`, `notification_key_hash`, `status`) و دو index مفقود (`notification_metadata_key_idx`, `notification_metadata_package_time_idx`) را نشان داد؛ سه constraint موردنیاز readiness موجود و معتبر بودند. این کمبودها با migrationهای 0014–0018 متناظرند و علت schema readiness را مستقل از صرفاً markerهای ledger تأیید می‌کنند. هیچ migration اجرا نشد. در runtime، `DEVICE_PRIVACY_NOTICE_VERSION` تنظیم نشده است؛ فایل مستقر `http/server.mjs` مقدار پیش‌فرض v2 دارد و SHA-256 آن `8c42a237ee4f375dca26b13b3a72d337f6a4ea3c385454435c0f2b8cc601498b` است، درحالی‌که همین فایل در mainline برابر `3ad26e6a16044151823ef4b131629a8eecd551f7ca6e153ce5eb1e3c1a499820` است. بنابراین mismatch نسخه ناشی از image/source قدیمی مستقر است، نه override متغیر محیطی؛ شناسه commit دقیق image از env runtime قابل استخراج نبود. source فعلی v3 را لازم می‌داند. راهنمای CLI فرمان‌های create/list/download را نشان می‌دهد؛ فرمان `liara db restore` در CLI نصب‌شده وجود ندارد. بااین‌حال، راهنمای رسمی [بازیابی فایل پشتیبان در Liara Console](https://docs.liara.ir/dbaas/restore-using-console/) امکان ساخت **دیتابیس جدید مقصد** از backup انتخابی را توضیح می‌دهد: از بخش پشتیبان‌گیری دیتابیس مبدأ، آیکون بازیابی backup را انتخاب کنید، مشخصات دیتابیس جدید را وارد کنید و «راه‌اندازی و نصب دیتابیس» را بزنید. این قابلیت، CLI restore نیست و به‌تنهایی restore proof محسوب نمی‌شود؛ مقصد جداگانه باید واقعاً ساخته و سلامت/داده‌های بازیابی‌شده بررسی شوند. در این مأموریت backup ایجاد یا دانلود نشد و restore proof نیز انجام نشده است. برای این کار دسترسی عمومی دیتابیس را باز نکنید.
 
 ```powershell
 cd 'D:\hirmand\my mobile tracker\server'
@@ -88,7 +88,73 @@ npm.cmd run db:check
 npm.cmd run db:migrate
 ```
 
-اگر endpoint دیتابیس فقط در شبکه خصوصی Liara قابل دسترسی است، این فرمان‌ها باید از یک محیط داخل همان شبکه اجرا شوند. migration به‌صورت خودکار هنگام شروع برنامه اجرا نمی‌شود. وضعیت فعلی runtime با source یکسان/به‌روز فرض نشود: privacy notice v2 در برابر v3 موردنیاز source و `/readyz=503 schema_migrations_pending` نشان می‌دهد Production آماده نیست؛ اما SHA تصویر مستقر و ledger دقیق migrationها در این بررسی خوانده نشده‌اند. تا زمان backup قابل‌بازیابی، restore proof، disclosure واقعی و تأیید owner هیچ deploy یا migration انجام ندهید.
+اگر endpoint دیتابیس فقط در شبکه خصوصی Liara قابل دسترسی است، این فرمان‌ها باید از یک محیط داخل همان شبکه اجرا شوند. migration به‌صورت خودکار هنگام شروع برنامه اجرا نمی‌شود. روی image فعلی، `liara app shell` به‌طور پیش‌فرض `/bin/bash` را اجرا می‌کند، اما این image bash ندارد؛ برای shell از `liara app shell --app <APP_NAME> --command /bin/sh` استفاده کنید و سپس فرمان مجاز را در همان shell اجرا کنید. وضعیت فعلی runtime با source یکسان/به‌روز نیست: image قدیمی v2 را پیش‌فرض می‌کند، درحالی‌که source فعلی v3 است؛ پنج migration 0014–0018 نیز pending هستند. تا زمان backup قابل‌بازیابی، restore proof، disclosure واقعی و تأیید owner هیچ deploy یا migration انجام ندهید.
+
+### رویه اجرایی Backup، Restore مستقل و اثبات بازیابی
+
+این رویه فقط برای مالک/اپراتور مجاز است و اجرای آن در وضعیت فعلی تأیید نشده است. ابتدا نام و شناسه دیتابیس مبدأ را از Liara Console با نام واقعی Production تطبیق دهید؛ در این محیط نام مشاهده‌شده `theglobalinformationnetwork` است. هیچ‌گاه از دیتابیس staging یا restore به‌عنوان مبدأ Production استفاده نکنید.
+
+**۱) ساخت و ثبت Backup provider-native:** پس از تأیید کتبی مالک، با حساب/تیم درست Liara وارد CLI شوید و فقط این فرمان را اجرا کنید:
+
+```powershell
+liara db backup create -n theglobalinformationnetwork
+liara db backup list -n theglobalinformationnetwork -x --output json
+```
+
+شناسه backup، زمان ایجاد، وضعیت نهایی، اندازه و شناسه دیتابیس مبدأ را در evidence محدوددسترسی ثبت کنید. اگر backup هنوز در فهرست ظاهر نشده یا وضعیت نهایی/موفق آن روشن نیست، ادامه ندهید. `create` فقط درخواست ساخت backup است؛ موفقیت فرمان به‌تنهایی اثبات قابل‌بازیابی بودن آن نیست.
+
+**کنترل read-only ledger مبدأ پیش از هر تصمیم مهاجرت:** از SQL Console یا نشست مجاز PostgreSQL در شبکه خصوصی، فقط query زیر را اجرا کنید؛ خروجی آن باید فقط metadata migration باشد و هیچ داده حساب/دستگاه را نخواند:
+
+```sql
+BEGIN READ ONLY;
+SELECT version, checksum, applied_at
+FROM devicecontrol.schema_migrations
+ORDER BY version;
+ROLLBACK;
+```
+
+در checkout تمیز mainline، checksum مورد انتظار هر migration را با همان SHA-256 محاسبه کنید:
+
+```powershell
+Get-ChildItem -LiteralPath 'D:\hirmand\my mobile tracker-mainline\server\db\migrations' -Filter '*.sql' -File |
+  Sort-Object Name |
+  ForEach-Object {
+    [pscustomobject]@{
+      Version = $_.BaseName.Substring(0,4)
+      Checksum = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+  } | Format-Table -AutoSize
+```
+
+برای هر نسخه، وجود ردیف در ledger و برابری دقیق checksum را بررسی کنید؛ نسخه مفقود یعنی migration pending و checksum متفاوت یعنی drift. migrationهای موجود را ویرایش یا دوباره اجرا نکنید. اگر ledger table قابل query نیست یا نام/ساختار آن با این query فرق دارد، نتیجه را نامشخص ثبت کنید و هیچ deploy/migration انجام ندهید.
+
+**۲) دریافت اختیاری فایل و کنترل صحت آن:** فقط اگر مالک اجازه نگهداری نسخه محلی داده حساس را داده است، فایل را در volume رمزگذاری‌شده و محدوددسترسی ذخیره کنید. شناسه واقعی backup را از خروجی مرحله قبل جایگزین کنید:
+
+```powershell
+$backupDirectory = 'D:\secure-backups\mobile-tracker'
+New-Item -ItemType Directory -Force -Path $backupDirectory | Out-Null
+$backupId = '<BACKUP_ID_FROM_LIARA>'
+$backupFile = Join-Path $backupDirectory ("mobile-tracker-$backupId.dump")
+liara db backup download -n theglobalinformationnetwork -b $backupId -o $backupFile
+Get-Item -LiteralPath $backupFile | Select-Object FullName,Length,LastWriteTime
+Get-FileHash -LiteralPath $backupFile -Algorithm SHA256
+```
+
+اندازه غیرصفر و SHA-256 را ثبت کنید؛ hash فقط ثبات فایل دانلودشده را نشان می‌دهد و جایگزین restore proof نیست. فایل backup را در Git، workspace، APK، issue یا چت قرار ندهید. اگر دانلود محلی مجاز نیست، فقط metadata provider-native را نگه دارید و restore را از همان backup داخل Console انجام دهید.
+
+**۳) Restore به مقصد کاملاً مستقل در Liara Console:** طبق [راهنمای Restore با Console لیارا](https://docs.liara.ir/dbaas/restore-using-console/)، در صفحه دیتابیس مبدأ به بخش Backup بروید، backup دقیق و تأییدشده را انتخاب و عملیات Restore را آغاز کنید؛ در فرم، یک دیتابیس جدید با نام یکتا مانند `mobile-tracker-restore-YYYYMMDD` بسازید. مقصد باید مستقل از مبدأ باشد، در شبکه خصوصی و region سازگار با محیط اعتبارسنجی قرار گیرد و credential جداگانه داشته باشد. اگر Console امکان انتخاب مقصد جدید نمی‌دهد یا فقط overwrite مبدأ را پیشنهاد می‌کند، لغو کنید؛ Production هرگز مقصد Restore نباشد. Restore در Console قابلیت جدا از CLI است؛ نبود `liara db restore` در CLI به معنی نبود این قابلیت نیست.
+
+**۴) اعتبارسنجی فقط‌خواندنی مقصد Restore:** پس از تکمیل Restore، اتصال را از یک محیط مجاز داخل شبکه خصوصی برقرار کنید. رمز را در prompt وارد کنید، نه در command history. تراکنش زیر باید فقط روی دیتابیس مقصد جدید و با `READ ONLY` اجرا شود:
+
+```powershell
+psql "host=<RESTORE_HOST> dbname=<RESTORE_DATABASE> user=<RESTORE_USER> sslmode=require" -W -v ON_ERROR_STOP=1 -c "BEGIN READ ONLY; SELECT current_database(); SELECT version, applied_at FROM devicecontrol.schema_migrations ORDER BY version; SELECT count(*) AS accounts FROM devicecontrol.accounts; SELECT count(*) AS devices FROM devicecontrol.devices; SELECT conname FROM pg_constraint WHERE connamespace='devicecontrol'::regnamespace AND NOT convalidated; ROLLBACK;"
+```
+
+اگر endpoint خصوصیِ تأییدشده TLS ندارد، فقط طبق سیاست اتصال خصوصی همین سند `sslmode=disable` را در محیط خصوصی استفاده کنید. نتیجه را با baseline فقط‌خواندنیِ ثبت‌شده برای همان backup مقایسه کنید: نام دیتابیس باید مقصد جدید باشد، ledger باید کامل و مرتب باشد، شمارش حساب/دستگاه باید با snapshot سازگار باشد و constraint اعتبارسنجی‌نشده غیرمنتظره نباید باقی مانده باشد. سپس در یک App آزمایشی مستقل که فقط به همین مقصد متصل است `/healthz=200` و `/readyz=200` را بررسی کنید؛ `readyz` علاوه بر DB به disclosure و مالک فعال معتبر نیاز دارد. اگر هر بررسی ناموفق یا غیرقابل‌تطبیق است، Restore را موفق اعلام نکنید و هیچ اتصال Production را تغییر ندهید.
+
+**۵) Rollback:** قبل از هر انتشار مجاز، SHA/image فعلی App، شناسه Deployment، نام دیتابیس متصل و نسخه‌های migration را ثبت کنید. برای خطای صرفاً برنامه‌ای، از Deployment history در Liara Console به آخرین image موفق برگردید، اما فقط اگر آن image با schema فعلی سازگار است. migrationها را خودکار down نکنید. اگر ناسازگاری schema یا خرابی داده مطرح شد، به‌جای overwrite کردن DB مبدأ، backup را دوباره به یک دیتابیس جدید و مستقل Restore کنید، اعتبارسنجی مرحله ۴ را تکرار کنید و فقط با تأیید جداگانه مالک و برنامه rollback، مقصد مورد استفاده محیط غیرتولیدی را تغییر دهید. هیچ فرمانی در این runbook مجوز تغییر Production یا دورزدن readiness نیست.
+
+**۶) Cleanup کنترل‌شده:** تا پایان بررسی، backup اصلی و evidence مربوط به شناسه/زمان/hash را طبق retention مصوب حفظ کنید. پس از تأیید کتبی مالک و ثبت نتیجه QA، ابتدا App آزمایشی را متوقف/از مقصد Restore جدا کنید، سپس نام و شناسه دیتابیس Restore را دوباره در Console تطبیق دهید و فقط همان دیتابیس موقت را حذف کنید. منابع staging (App، DB، bucket و دامنه) جداگانه و فقط پس از تأیید مالک پاک شوند. backup مبدأ Production، دیتابیس مبدأ، فایل‌های evidence، APK، screenshot، log، patch یا worktree توسعه جزو cleanup staging نیستند و حذف نمی‌شوند.
 
 ## استقرار Docker
 
@@ -135,7 +201,9 @@ npm.cmd run db:migrate
 4. migration فقط در App staging و روی DB staging اجرا شود؛ دستور زیر نمونهٔ مسیر shell مستندشده است و نباید با App/DB تولیدی اجرا شود:
 
    ```powershell
-   liara app shell --app mobile-tracker-staging --command 'node db/migrate.mjs'
+   liara app shell --app mobile-tracker-staging --command /bin/sh
+   # سپس داخل shell همان App staging:
+   node db/migrate.mjs
    ```
 
 5. `/healthz` را برای liveness و `/readyz` را جداگانه برای readiness بررسی کنید. ادامهٔ QA فقط با `/readyz=200`، تمام ۱۸ migration marker، privacy v3 و disclosure/owner config تأییدشده مجاز است. سپس owner/admin/reader آزمایشی و حداقل ده دستگاه synthetic بسازید و consent revoke/regrant، pause/unlink، sync و عدم اختلاط با Production را بررسی کنید.

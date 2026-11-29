@@ -24,16 +24,12 @@ test('deployment documentation reflects the checked-in migrations and verified L
 
   const deploymentDocs = [implementationStatus, liaraGuide, dockerGuide, parityGuide, serverReadme].join('\n');
   assert.doesNotMatch(deploymentDocs, /Production remains at 0013|13 migrations are recorded|all 16 migration markers|0014[–-]0016 remain pending/i);
-  assert.match(implementationStatus, /0515829931b8532e37ff8ce2946d50a8ca4baf9d/);
-  assert.match(implementationStatus, /PR #10 merged/);
-  assert.match(implementationStatus, /PR #11 merged/);
-  assert.match(implementationStatus, /PR #12 merged/);
-  assert.match(implementationStatus, /PR #13 merged/);
-  assert.match(implementationStatus, /PR14 merged/);
-  assert.match(implementationStatus, /52ba0d1e14512aa05bc91ed8c4dcb466db8a74b3/);
+  assert.match(implementationStatus, /4cc828cf401d330cace52820c7cd2c27dd6a203e/);
+  assert.match(implementationStatus, /PRs #10–#21 are merged/);
   assert.match(liaraGuide, /\/readyz=503.*schema_migrations_pending/);
-  assert.match(liaraGuide, /backup list[^\n]*`\[\]`/i);
-  assert.match(liaraGuide, /ledger دقیق migrationهای Production از این بررسی تأیید نشده است/);
+  assert.match(liaraGuide, /Backup inventory برابر `\[\]`/i);
+  assert.match(liaraGuide, /۱۳ migration از 0001 تا 0013 ثبت شده‌اند/);
+  assert.match(liaraGuide, /0014 تا 0018 ثبت نشده‌اند/);
   assert.match(liaraGuide, /فرمان `liara db restore` در CLI نصب‌شده وجود ندارد/);
   assert.match(liaraGuide, /docs\.liara\.ir\/dbaas\/restore-using-console/);
   assert.match(liaraGuide, /دیتابیس جدید مقصد/);
@@ -54,7 +50,7 @@ test('deployment documentation reflects the checked-in migrations and verified L
   assert.match(liaraGuide, /در این مأموریت App\/DB\/bucket ایجاد نشده/);
   assert.match(dockerGuide, /all 18 migration markers/);
   assert.match(parityGuide, /all 18 migration markers/);
-  assert.match(serverReadme, /exact Production migration ledger was not queried\/verified/);
+  assert.match(serverReadme, /Production ledger query confirmed 0001–0013 applied/);
   assert.match(serverReadme, /`liara db restore --help` returns “Command db:restore not found”/);
   assert.match(serverReadme, /docs\.liara\.ir\/dbaas\/restore-using-console/);
 });
