@@ -44,6 +44,7 @@ const validOwnerPasswordHash=(value)=>{
 };
 const validOwnerConfig=(username,userId,accountId,passwordHash)=>typeof username==='string'&&username.length>=1&&username.length<=80&&typeof userId==='string'&&userId.trim().length>=1&&userId.length<=255&&UUID.test(accountId)&&validOwnerPasswordHash(passwordHash);
 const validDisclosureVersion=(value)=>typeof value==='string'&&value.trim().length>0&&value.length<=32;
+const CURRENT_DEVICE_PRIVACY_NOTICE_VERSION='privacy-notice-v3';
 const MEMBER_USERNAME=/^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/;
 const DUMMY_MEMBER_PASSWORD_HASH=hashOwnerPassword('dummy-member-password-not-a-real-account');
 const hasRecentAuthentication=(principal,now=Date.now())=>Number.isFinite(Number(principal?.authTime))&&Number(principal.authTime)<=now/1000+60&&Number(principal.authTime)>=now/1000-300;
@@ -58,7 +59,7 @@ function ownerAuthenticationConfigReady(env){
     typeof env.AUTH_JWT_ISSUER==='string'&&env.AUTH_JWT_ISSUER.trim().length>0&&
     typeof env.AUTH_JWT_AUDIENCE==='string'&&env.AUTH_JWT_AUDIENCE.trim().length>0&&
     validDisclosureVersion(env.DEVICE_CONSENT_VERSION??'device-consent-v1')&&
-    validDisclosureVersion(env.DEVICE_PRIVACY_NOTICE_VERSION??'privacy-notice-v3')&&
+    validDisclosureVersion(env.DEVICE_PRIVACY_NOTICE_VERSION??CURRENT_DEVICE_PRIVACY_NOTICE_VERSION)&&
     validDisclosureVersion(env.OWNER_GRANT_VERSION??'owner-grant-v1')&&
     Number.isSafeInteger(ttl)&&ttl>=60&&ttl<=3600&&
     (env.NODE_ENV!=='production'||isHttpsOrigin(env.WEB_ORIGIN));
@@ -291,6 +292,8 @@ return createServer(async(req,res)=>{
           AND EXISTS(SELECT 1 FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname='devicecontrol' AND t.relname='data_request_jobs' AND c.conname='data_request_jobs_lease_state_ck' AND c.convalidated) AS schema_ready`);
         if(!readiness.rows[0]?.schema_ready)return json(res,503,{status:'not_ready',error:'schema_migrations_pending'});
         if(!publicPrivacyDisclosure(env).configured)return json(res,503,{status:'not_ready',error:'privacy_disclosure_not_configured'});
+        if((env.DEVICE_PRIVACY_NOTICE_VERSION??CURRENT_DEVICE_PRIVACY_NOTICE_VERSION)!==CURRENT_DEVICE_PRIVACY_NOTICE_VERSION)
+          return json(res,503,{status:'not_ready',error:'privacy_notice_version_unsupported'});
         if(!ownerAuthenticationConfigReady(env)||typeof repo?.isActiveAccountMember!=='function'||
           !await repo.isActiveAccountMember({accountId:env.OWNER_ACCOUNT_ID,userId:env.OWNER_USER_ID,role:'owner'}))
           return json(res,503,{status:'not_ready',error:'authentication_not_ready'});
