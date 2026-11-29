@@ -1,6 +1,6 @@
 # Mobile Tracker implementation and validation status
 
-Last reviewed: 2026-11-29. Current GitHub `main` is `2213efb3006b5d051a3957aeafe98c39834fdd31`. PRs #10–#23 are merged. PRs #18–#23 each passed Backend, Web and Android CI on their exact final heads. The mainline checkout was fast-forwarded to this SHA and is clean. The original `D:\hirmand\my mobile tracker` checkout, its 101 reported local changes, the 652,070-byte patch backup, APKs, screenshots, logs, evidence and all pre-existing worktrees remain preserved. Hosted Android CI uses API 36 as a compatibility target; no Samsung device was installed or exercised in this assignment.
+Last reviewed: 2026-11-29. Source-code mainline baseline for this documentation snapshot is `2213efb3006b5d051a3957aeafe98c39834fdd31`. PRs #10–#23 are merged; this PR #24 is documentation-only. PRs #18–#23 each passed Backend, Web and Android CI on their exact final heads. The mainline checkout was fast-forwarded to the source-code baseline and is clean. The original `D:\hirmand\my mobile tracker` checkout, its 101 reported local changes, the 652,070-byte patch backup, APKs, screenshots, logs, evidence and all pre-existing worktrees remain preserved. Hosted Android CI uses API 36 as a compatibility target; no Samsung device was installed or exercised in this assignment.
 
 ## Approved product boundary
 
@@ -79,7 +79,7 @@ The raw REA run is preserved read-only in the separate `D:\hirmand\DeviceControl
 
 ## Git and file preservation
 
-The current mainline SHA is `2213efb3006b5d051a3957aeafe98c39834fdd31`; PRs #10–#23 are merged. PRs #18–#23 each passed Backend, Web and Android CI on their exact final heads. The original checkout still has 101 reported changes; `D:\hirmand\mobile-tracker-local-changes-20261129.patch` remains 652,070 bytes. APKs, screenshots, logs, evidence and all pre-existing worktrees are preserved. No reset, clean, force-push or file cleanup was performed.
+The source-code baseline is `2213efb3006b5d051a3957aeafe98c39834fdd31`; PRs #10–#23 are merged and this PR #24 is documentation-only. PRs #18–#23 each passed Backend, Web and Android CI on their exact final heads. The original checkout still has 101 reported changes; `D:\hirmand\mobile-tracker-local-changes-20261129.patch` remains 652,070 bytes. APKs, screenshots, logs, evidence and all pre-existing worktrees are preserved. No reset, clean, force-push or file cleanup was performed.
 
 ## Remaining external blockers
 
