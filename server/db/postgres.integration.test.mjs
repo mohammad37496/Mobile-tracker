@@ -977,7 +977,7 @@ test('privacy retention enforces server-received windows and keeps the latest in
   await database.query("INSERT INTO devicecontrol.capability_grants(id,device_id,capability,enabled,version,grant_version,granted_by_user_id) VALUES($1,$2,'selected_notification_metadata',true,1,'owner-grant-v1',$3)",[randomUUID(),ids.deviceId,ids.ownerId]);
   await database.query("INSERT INTO devicecontrol.device_consent_receipts(device_id,capability,consent_version,enabled,state_version,os_permission_state,user_action_at,received_at) VALUES($1,'selected_notification_metadata','notification-metadata-v2',true,1,'granted',now(),now())",[ids.deviceId]);
   await database.query("INSERT INTO devicecontrol.notification_app_allowlists(device_id,packages,version,grant_version) VALUES($1,jsonb_build_array('com.example.app'::text),1,'notification-metadata-v2')",[ids.deviceId]);
-  const notificationHistory=await repository.listNotificationMetadata({ accountId: ids.accountId, deviceId: ids.deviceId });
+  const notificationHistory=await repository.listNotificationMetadata({ accountId: ids.accountId, deviceId: ids.deviceId, approvedPackages:['com.example.app'] });
   assert.equal(notificationHistory.authorized,true);
   assert.equal(notificationHistory.items.length,1);
   const activeAllowlist=await repository.getNotificationAppAllowlist({accountId:ids.accountId,deviceId:ids.deviceId});
@@ -996,10 +996,14 @@ test('privacy retention enforces server-received windows and keeps the latest in
     assert.equal(excluded in activeExport,false,`product exports must omit legacy ${excluded}`);
   }
   await database.query("UPDATE devicecontrol.notification_app_allowlists SET grant_version='notification-metadata-v1' WHERE device_id=$1",[ids.deviceId]);
+  const staleAllowlistHistory=await repository.listNotificationMetadata({accountId:ids.accountId,deviceId:ids.deviceId,approvedPackages:['com.example.app']});
+  assert.equal(staleAllowlistHistory.authorized,false,'stale allowlist versions cannot authorize historical notification metadata');
   const staleAllowlist=await repository.getNotificationAppAllowlist({accountId:ids.accountId,deviceId:ids.deviceId});
   assert.equal('eventCount' in staleAllowlist,false,'stale allowlist versions cannot expose aggregate metadata');
   assert.deepEqual((await repository.buildAccountExportSnapshot({accountId:ids.accountId})).notificationMetadata,[]);
   await database.query("UPDATE devicecontrol.notification_app_allowlists SET grant_version='notification-metadata-v2' WHERE device_id=$1",[ids.deviceId]);
+  const unapprovedPackageHistory=await repository.listNotificationMetadata({accountId:ids.accountId,deviceId:ids.deviceId,approvedPackages:[]});
+  assert.equal(unapprovedPackageHistory.authorized,false,'an empty current package approval list must not expose historical notification metadata');
   const exportRequest=await repository.createDataRequest({accountId:ids.accountId,userId:ids.ownerId,type:'export'});
   const exportJob=await repository.claimDataRequestJob({workerId:'notification-export-worker'});
   const legacyArtifactPayload={

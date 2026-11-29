@@ -694,7 +694,8 @@ export class PostgresRepository {
     return {items:rows.map(r=>({id:r.id,actorType:r.actor_type,actorId:r.actor_id,action:r.action,targetType:r.target_type,targetId:r.target_id,outcome:r.outcome,metadata:r.safe_metadata,createdAt:r.created_at})),nextCursor:rows.length===pageLimit?encodePageCursor(rows.at(-1),'cursor_at'):null};
   }
   async listNotificationMetadata({accountId,deviceId,limit=25,cursor=null,packageName=null,from=null,to=null,search=null,
-    requiredOwnerGrantVersion='owner-grant-v1',requiredConsentVersion=NOTIFICATION_DISCLOSURE_VERSION,requiredPrivacyNoticeVersion='privacy-notice-v3'}) {
+    requiredOwnerGrantVersion='owner-grant-v1',requiredConsentVersion=NOTIFICATION_DISCLOSURE_VERSION,requiredPrivacyNoticeVersion='privacy-notice-v3',
+    requiredAllowlistVersion=NOTIFICATION_DISCLOSURE_VERSION,approvedPackages=[]}) {
     const pageLimit=Math.min(100,Math.max(1,limit)); const after=decodePageCursor(cursor);
     return this.transaction(async(client)=>{
       // Acquire locks in the same account -> device -> grant -> consent -> allowlist order
@@ -709,10 +710,12 @@ export class PostgresRepository {
       if(!grant.rowCount)return {authorized:false,items:[],nextCursor:null};
       const consent=await client.query("SELECT enabled FROM devicecontrol.device_consent_receipts WHERE device_id=$1 AND capability='selected_notification_metadata' AND enabled=true AND consent_version=$2 AND os_permission_state='granted' FOR SHARE",[deviceId,requiredConsentVersion]);
       if(!consent.rowCount)return {authorized:false,items:[],nextCursor:null};
-      const allowlist=await client.query("SELECT 1 FROM devicecontrol.notification_app_allowlists WHERE device_id=$1 AND jsonb_array_length(packages)>0 FOR SHARE",[deviceId]);
-      if(!allowlist.rowCount)return {authorized:false,items:[],nextCursor:null};
-      const values=[deviceId,accountId,after?.at??null,after?.id??null,pageLimit];
-      const filters=["d.id=$1","d.account_id=$2","e.received_at>=now()-interval '30 days'","($3::timestamptz IS NULL OR (e.received_at,e.id)<($3::timestamptz,$4::uuid))"];
+      const allowlist=await client.query('SELECT packages FROM devicecontrol.notification_app_allowlists WHERE device_id=$1 AND grant_version=$2 FOR SHARE',[deviceId,requiredAllowlistVersion]);
+      const activePackages=Array.isArray(allowlist.rows[0]?.packages)
+        ?allowlist.rows[0].packages.filter((name)=>approvedPackages.includes(name)):[];
+      if(!activePackages.length)return {authorized:false,items:[],nextCursor:null};
+      const values=[deviceId,accountId,after?.at??null,after?.id??null,pageLimit,activePackages];
+      const filters=["d.id=$1","d.account_id=$2","e.received_at>=now()-interval '30 days'","($3::timestamptz IS NULL OR (e.received_at,e.id)<($3::timestamptz,$4::uuid))","e.package_name=ANY($6::text[])"];
       if(packageName){values.push(packageName);filters.push(`e.package_name=$${values.length}`);}
       if(from){values.push(from);filters.push(`e.received_at >= $${values.length}::timestamptz`);}
       if(to){values.push(to);filters.push(`e.received_at < $${values.length}::timestamptz`);}
