@@ -133,6 +133,39 @@ internal interface DeviceCredentialStorage {
 internal object DeviceCredentialOperationLock {
     val monitor = Any()
     @Volatile var refreshUncertainInProcess: Boolean = false
+    @Volatile var notificationCollectionRevokedInProcess: Boolean = false
+    @Volatile var healthCollectionRevokedInProcess: Boolean = false
+
+    fun onCredentialsPersisted() = synchronized(monitor) {
+        refreshUncertainInProcess = false
+    }
+
+    fun onExplicitNotificationConsentPersisted() = synchronized(monitor) {
+        notificationCollectionRevokedInProcess = false
+    }
+
+    fun onExplicitHealthConsentPersisted() = synchronized(monitor) {
+        healthCollectionRevokedInProcess = false
+    }
+
+    fun onNotificationCollectionRevocationStarted() = synchronized(monitor) {
+        notificationCollectionRevokedInProcess = true
+    }
+
+    fun onHealthCollectionRevocationStarted() = synchronized(monitor) {
+        healthCollectionRevokedInProcess = true
+    }
+
+    fun onNewEnrollmentStarted() = synchronized(monitor) {
+        // A new credential family is not evidence of fresh consent for either capability.
+        notificationCollectionRevokedInProcess = true
+        healthCollectionRevokedInProcess = true
+    }
+
+    fun onCollectionRevocationStarted() = synchronized(monitor) {
+        notificationCollectionRevokedInProcess = true
+        healthCollectionRevokedInProcess = true
+    }
 }
 
 /** Rotates credentials atomically and never replays a possibly-consumed refresh token. */
@@ -218,6 +251,13 @@ internal object DeviceCredentialValidation {
 
     fun isValid(credentials: DeviceCredentials, now: Instant): Boolean = isRefreshable(credentials, now) &&
         runCatching { Instant.parse(credentials.accessExpiresAt).isAfter(now.plusSeconds(30)) }.getOrDefault(false)
+
+    fun canUseForCollection(
+        credentials: DeviceCredentials?,
+        refreshUncertain: Boolean,
+        collectionRevoked: Boolean,
+        now: Instant,
+    ): Boolean = !refreshUncertain && !collectionRevoked && credentials?.let { isRefreshable(it, now) } == true
 
     private val DEVICE_ID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}")
 }
