@@ -175,6 +175,12 @@ internal class DeviceSession(
     private val parseRefreshCredentials: (String, Instant) -> DeviceCredentials? = DeviceCredentialValidation::parse,
     private val parseIssuedCredentials: (String, Instant) -> DeviceCredentials? = DeviceCredentialValidation::parse,
 ) {
+    /** Best-effort pre-revocation snapshot; never refreshes and may contain an expired access token. */
+    fun storedCredentialsForRevocation(): DeviceCredentials? = synchronized(DeviceCredentialOperationLock.monitor) {
+        if (store.isRefreshUncertain()) return@synchronized null
+        store.read()
+    }
+
     fun credentials(): DeviceCredentials? {
         return synchronized(DeviceCredentialOperationLock.monitor) {
         if (store.isRefreshUncertain()) return null

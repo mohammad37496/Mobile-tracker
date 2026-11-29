@@ -242,7 +242,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("توقف و لغو رضایت") { _, _ ->
                     val actionAt = Instant.now().toString()
                     DeviceCredentialOperationLock.onNotificationCollectionRevocationStarted()
-                    val credentialsBeforeWithdrawal = runCatching { session?.credentials() }.getOrNull()
+                    val credentialsBeforeWithdrawal = runCatching { session?.storedCredentialsForRevocation() }.getOrNull()
                     val withdrawalPersisted = NotificationMetadataCaptureLock.withLock {
                         val withdrawn = NotificationConsentPolicy.afterExplicitWithdrawal()
                         val saved = preferences.edit().putBoolean("notification_consent_accepted", withdrawn.consentAccepted)
@@ -766,7 +766,7 @@ class MainActivity : Activity() {
         val expired = NotificationConsentPolicy.afterConsentVersionExpiry()
         val actionAt = Instant.now().toString()
         DeviceCredentialOperationLock.onNotificationCollectionRevocationStarted()
-        val credentialsBeforeWithdrawal = runCatching { session?.credentials() }.getOrNull()
+        val credentialsBeforeWithdrawal = runCatching { session?.storedCredentialsForRevocation() }.getOrNull()
         val persisted = NotificationMetadataCaptureLock.withLock {
             val saved = preferences.edit()
                 .putBoolean("notification_consent_accepted", expired.consentAccepted)
@@ -815,15 +815,29 @@ class MainActivity : Activity() {
             )
             return
         }
-        val credentials = credentialsOverride ?: runCatching { session?.credentials() }.getOrNull() ?: run {
-            if (localSessionRevokedForSafety) showStatus(
-                if (localSessionRevocationConfirmed) "اعتبارنامه محلی حذف شد؛ لغو سرور هنوز تأیید نشده و مالک باید مجوز اعلان را از پنل لغو کند."
-                else "قفل ایمنی این اجرا فعال است، اما حذف اعتبارنامه محلی تأیید نشد و لغو سرور نیز انجام نشد؛ برنامه را دوباره راه‌اندازی نکنید و با مالک تماس بگیرید."
-            )
-            return
-        }
         notificationConsentReportInFlight = true
         io.execute {
+            val credentials = credentialsOverride ?: runCatching { session?.credentials() }.getOrNull()
+            if (credentials == null) {
+                postToUi {
+                    notificationConsentReportInFlight = false
+                    val pendingReport = pendingNotificationConsentReport
+                    pendingNotificationConsentReport = null
+                    showStatus(when {
+                        localSessionRevokedForSafety && localSessionRevocationConfirmed -> "اعتبارنامه محلی حذف شد؛ لغو سرور هنوز تأیید نشده و مالک باید مجوز اعلان را از پنل لغو کند."
+                        localSessionRevokedForSafety -> "قفل ایمنی این اجرا فعال است، اما حذف اعتبارنامه محلی تأیید نشد و لغو سرور نیز انجام نشد؛ برنامه را دوباره راه‌اندازی نکنید و با مالک تماس بگیرید."
+                        enabled -> "ابتدا دستگاه را متصل کنید؛ رضایت اعلان فعال نشد."
+                        else -> "جمع‌آوری محلی متوقف است؛ ثبت لغو سرور پس از اتصال دوباره تلاش می‌شود."
+                    })
+                    pendingReport?.let {
+                        reportNotificationConsent(
+                            it.enabled, it.permissionState, it.actionAt, it.credentialsOverride,
+                            it.localSessionRevokedForSafety, it.localSessionRevocationConfirmed,
+                        )
+                    }
+                }
+                return@execute
+            }
             val response = runCatching {
                 val caps = client.readCapabilities(credentials.accessToken)
                 check(caps.status == 200)
@@ -1075,7 +1089,7 @@ class MainActivity : Activity() {
         } else {
             val actionAt = Instant.now().toString()
             DeviceCredentialOperationLock.onHealthCollectionRevocationStarted()
-            val credentialsBeforeWithdrawal = runCatching { session?.credentials() }.getOrNull()
+            val credentialsBeforeWithdrawal = runCatching { session?.storedCredentialsForRevocation() }.getOrNull()
             val persisted = preferences.edit().putBoolean("device_health_local_consent_enabled", false)
                 .putBoolean("device_health_consent_report_pending", true)
                 .putString("device_health_consent_action_at", actionAt).commit()
@@ -1114,20 +1128,25 @@ class MainActivity : Activity() {
             })
             return
         }
-        val credentials = credentialsOverride ?: runCatching { session?.credentials() }.getOrNull()
-        if (credentials == null) {
-            renderHealthConsent(false); mirrorSwitch?.isChecked = false
-            showStatus(when {
-                enabled -> "ابتدا دستگاه را متصل کنید؛ رضایت فعال نشد."
-                localSessionRevokedForSafety && localSessionRevocationConfirmed -> "اعتبارنامه محلی حذف شد؛ لغو سرور هنوز تأیید نشده و مالک باید مجوز سلامت را از پنل لغو کند."
-                localSessionRevokedForSafety -> "قفل ایمنی این اجرا فعال است، اما حذف اعتبارنامه محلی تأیید نشد؛ برنامه را دوباره راه‌اندازی نکنید و با مالک تماس بگیرید."
-                else -> "جمع‌آوری سلامت روی گوشی متوقف شد؛ ثبت لغو پس از اتصال دوباره تلاش می‌شود."
-            })
-            return
-        }
         healthConsentReportInFlight = true
         healthSwitch.isEnabled = false
         io.execute {
+            val credentials = credentialsOverride ?: runCatching { session?.credentials() }.getOrNull()
+            if (credentials == null) {
+                postToUi {
+                    healthConsentReportInFlight = false
+                    healthSwitch.isEnabled = true
+                    renderHealthConsent(false)
+                    mirrorSwitch?.isChecked = false
+                    showStatus(when {
+                        enabled -> "ابتدا دستگاه را متصل کنید؛ رضایت فعال نشد."
+                        localSessionRevokedForSafety && localSessionRevocationConfirmed -> "اعتبارنامه محلی حذف شد؛ لغو سرور هنوز تأیید نشده و مالک باید مجوز سلامت را از پنل لغو کند."
+                        localSessionRevokedForSafety -> "قفل ایمنی این اجرا فعال است، اما حذف اعتبارنامه محلی تأیید نشد؛ برنامه را دوباره راه‌اندازی نکنید و با مالک تماس بگیرید."
+                        else -> "جمع‌آوری سلامت روی گوشی متوقف شد؛ ثبت لغو پس از اتصال دوباره تلاش می‌شود."
+                    })
+                }
+                return@execute
+            }
             val outcome = runCatching {
                 val stateResponse = client.readCapabilities(credentials.accessToken)
                 check(stateResponse.status == 200) { "state_unavailable" }

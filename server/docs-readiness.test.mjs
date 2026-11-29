@@ -24,10 +24,11 @@ test('deployment documentation reflects the checked-in migrations and verified L
 
   const deploymentDocs = [implementationStatus, liaraGuide, dockerGuide, parityGuide, serverReadme].join('\n');
   assert.doesNotMatch(deploymentDocs, /Production remains at 0013|13 migrations are recorded|all 16 migration markers|0014[–-]0016 remain pending/i);
-  assert.match(implementationStatus, /fec8b13c976c0096b5622f2a6d0308dad6629be0/);
+  assert.match(implementationStatus, /0515829931b8532e37ff8ce2946d50a8ca4baf9d/);
   assert.match(implementationStatus, /PR #10 merged/);
   assert.match(implementationStatus, /PR #11 merged/);
   assert.match(implementationStatus, /PR #12 merged/);
+  assert.match(implementationStatus, /PR #13 merged/);
   assert.match(liaraGuide, /\/readyz=503.*schema_migrations_pending/);
   assert.match(liaraGuide, /backup list[^\n]*`\[\]`/i);
   assert.match(liaraGuide, /ledger دقیق migrationهای Production از این بررسی تأیید نشده است/);

@@ -13,6 +13,31 @@ import java.util.concurrent.atomic.AtomicReference
 
 class DeviceSessionConcurrencyTest {
     @Test
+    fun storedRevocationCredentialsNeverStartsNetworkRefresh() {
+        val now = Instant.now()
+        val expiredAccess = credentials(
+            access = "a".repeat(48),
+            accessExpiry = now.minusSeconds(1),
+            refresh = "b".repeat(48),
+            refreshExpiry = now.plusSeconds(3600),
+        )
+        val backing = InMemoryCredentialBacking(expiredAccess)
+        val storage = InMemoryCredentialStorage(backing)
+        val refreshCalls = AtomicInteger()
+        val api = object : DeviceSessionApi {
+            override fun refresh(refreshToken: String): ApiResponse {
+                refreshCalls.incrementAndGet()
+                error("storedRevocationCredentials must never perform network refresh")
+            }
+        }
+
+        val current = DeviceSession(api, storage).storedCredentialsForRevocation()
+
+        assertEquals(expiredAccess, current)
+        assertEquals(0, refreshCalls.get())
+    }
+
+    @Test
     fun separateSessionsCannotRefreshTheSameTokenConcurrently() {
         val now = Instant.now()
         val initial = credentials(
